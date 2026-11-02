@@ -34,6 +34,7 @@ from orchestration_pipelines_lib.internal_models.actions import (
     RetryPolicyModel,
 )
 from orchestration_pipelines_lib.internal_models.triggers import (
+    EventTriggerModel,
     ScheduleTriggerModel,
 )
 
@@ -52,7 +53,7 @@ AnyAction = (
     | AIActionModel
     | AirflowActionModel
 )
-AnyScheduleTrigger = ScheduleTriggerModel
+AnyTrigger = ScheduleTriggerModel | EventTriggerModel
 
 
 class RunnerType(StrEnum):
@@ -128,7 +129,7 @@ class PipelineModel:
     defaults: DefaultsModel
     metadata: MetaDataModel
     runner: RunnerType
-    triggers: list[AnyScheduleTrigger]
+    triggers: list[AnyTrigger]
     actions: list[AnyAction]
     notifications: NotificationModel | None = None
     parameters: dict[str, ParameterModel] | None = None

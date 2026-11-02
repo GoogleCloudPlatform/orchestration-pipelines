@@ -49,7 +49,7 @@ if TYPE_CHECKING:
 
     from orchestration_pipelines_lib.internal_models.pipeline import (
         AnyAction,
-        AnyScheduleTrigger,
+        AnyTrigger,
         PipelineModel,
     )
 
@@ -250,7 +250,7 @@ def _build_dag_kwargs(
 
 
 def _configure_dag_schedule(
-    dag_kwargs: DAGKwargs, triggers: list["AnyScheduleTrigger"]
+    dag_kwargs: DAGKwargs, triggers: list["AnyTrigger"]
 ):
     from orchestration_pipelines_lib.internal_models.triggers import (
         ScheduleTriggerModel,

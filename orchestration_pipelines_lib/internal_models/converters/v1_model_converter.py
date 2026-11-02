@@ -603,7 +603,8 @@ class ConverterV1ToInternal:
             The converted internal pipeline model.
         """
         internal_triggers_list = [
-            self.convert_trigger(t) for t in v1_pipeline_model.triggers
+            self.convert_trigger(t, v1_pipeline_model.defaults)
+            for t in v1_pipeline_model.triggers
         ]
         labels = self._get_labels(v1_pipeline_model.tags)
         has_default_bindings = any(
@@ -695,9 +696,11 @@ class ConverterV1ToInternal:
         )
 
     def convert_trigger(
-        self, trigger: v1_pipeline_protos.Trigger
-    ) -> internal_pipeline.AnyScheduleTrigger:
-        """Converts Trigger protobuf to internal ScheduleTriggerModel."""
+        self,
+        trigger: v1_pipeline_protos.Trigger,
+        defaults: v1_pipeline_protos.Defaults | None = None,
+    ) -> internal_pipeline.AnyTrigger:
+        """Converts Trigger protobuf to internal trigger model."""
         trigger_type = trigger.WhichOneof("trigger")
         if trigger_type == "schedule":
             schedule = trigger.schedule
@@ -708,6 +711,40 @@ class ConverterV1ToInternal:
                 endTime=schedule.end_time,
                 catchup=schedule.catchup,
                 timezone=schedule.timezone,
+            )
+        if trigger_type == "event_trigger":
+            event_trigger = trigger.event_trigger
+            events: list[internal_triggers.EventModel] = []
+            default_project_id = defaults.project_id if defaults else ""
+            for event in event_trigger.events:
+                source_type = event.source.WhichOneof("source")
+                if source_type != "pubsub":
+                    raise TypeError(f"Unknown event source type: {source_type}")
+                pubsub = event.source.pubsub
+                events.append(
+                    internal_triggers.EventModel(
+                        name=event.name,
+                        source=internal_triggers.PubSubTriggerModel(
+                            subscription=pubsub.subscription,
+                            project_id=pubsub.project_id or default_project_id,
+                            max_messages=pubsub.max_messages or 1,
+                            poke_interval=pubsub.poke_interval or "10s",
+                            impersonation_chain=(
+                                list(pubsub.impersonation_chain)
+                                if pubsub.impersonation_chain
+                                else None
+                            ),
+                        ),
+                    )
+                )
+            return internal_triggers.EventTriggerModel(
+                type="event_trigger",
+                events=events,
+                parameters=(
+                    dict(event_trigger.parameters)
+                    if event_trigger.parameters
+                    else None
+                ),
             )
         raise TypeError(f"Unknown trigger type: {trigger_type}")
 

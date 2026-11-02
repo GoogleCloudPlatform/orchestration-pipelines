@@ -2971,5 +2971,166 @@ def test_bq_sql_action_fetch_output_value_set_on_demand(
     assert internal.actions[0].fetch_output_value is expected_fetch
 
 
+def _make_pubsub_event_trigger_proto(
+    parameters: dict[str, str] | None = None, **pubsub_kwargs
+) -> v1_protos.Trigger:
+    """Builds an EventTrigger proto with a single Pub/Sub event."""
+    return v1_protos.Trigger(
+        event_trigger=v1_protos.EventTrigger(
+            events=[
+                v1_protos.Event(
+                    name="sales_order_received",
+                    source=v1_protos.EventSource(
+                        pubsub=v1_protos.PubSubTrigger(
+                            subscription="sales-orders-sub", **pubsub_kwargs
+                        )
+                    ),
+                )
+            ],
+            parameters=parameters,
+        )
+    )
+
+
+def test_convert_event_trigger_applies_defaults_for_unset_fields(
+    converter, default_proto
+):
+    """Tests that unset Pub/Sub fields fall back to their defaults."""
+    v1_trigger = _make_pubsub_event_trigger_proto()
+
+    internal_trigger = converter.convert_trigger(v1_trigger, default_proto)
+
+    assert internal_trigger == internal_triggers.EventTriggerModel(
+        type="event_trigger",
+        events=[
+            internal_triggers.EventModel(
+                name="sales_order_received",
+                source=internal_triggers.PubSubTriggerModel(
+                    subscription="sales-orders-sub",
+                    project_id="default-project",
+                    max_messages=1,
+                    poke_interval="10s",
+                    impersonation_chain=None,
+                ),
+            )
+        ],
+        parameters=None,
+    )
+
+
+def test_convert_event_trigger_keeps_explicit_fields_and_parameters(
+    converter, default_proto
+):
+    """Tests that explicit Pub/Sub fields and parameters are preserved."""
+    parameters = {
+        "region": "${ events.sales_order_received.attributes.region }",
+        "order_id": "${ events.sales_order_received.json.order_id }",
+    }
+    service_account = "sa@custom-project.iam.gserviceaccount.com"
+    v1_trigger = _make_pubsub_event_trigger_proto(
+        parameters=parameters,
+        project_id="custom-project",
+        max_messages=5,
+        poke_interval="30s",
+        impersonation_chain=[service_account],
+    )
+
+    internal_trigger = converter.convert_trigger(v1_trigger, default_proto)
+
+    assert internal_trigger == internal_triggers.EventTriggerModel(
+        type="event_trigger",
+        events=[
+            internal_triggers.EventModel(
+                name="sales_order_received",
+                source=internal_triggers.PubSubTriggerModel(
+                    subscription="sales-orders-sub",
+                    project_id="custom-project",
+                    max_messages=5,
+                    poke_interval="30s",
+                    impersonation_chain=[service_account],
+                ),
+            )
+        ],
+        parameters=parameters,
+    )
+
+
+def test_convert_event_trigger_unset_source_raises_type_error(
+    converter, default_proto
+):
+    """Tests that an event without a source type fails fast."""
+    v1_trigger = v1_protos.Trigger(
+        event_trigger=v1_protos.EventTrigger(
+            events=[
+                v1_protos.Event(
+                    name="sales_order_received",
+                    source=v1_protos.EventSource(),
+                )
+            ]
+        )
+    )
+
+    with pytest.raises(TypeError, match="Unknown event source type: None"):
+        converter.convert_trigger(v1_trigger, default_proto)
+
+
+def test_convert_event_trigger_without_defaults_leaves_project_id_empty(
+    converter,
+):
+    """Tests that `defaults=None` falls back to an empty `project_id`."""
+    v1_trigger = _make_pubsub_event_trigger_proto()
+
+    internal_trigger = converter.convert_trigger(v1_trigger)
+
+    assert internal_trigger.events[0].source.project_id == ""
+
+
+def test_convert_event_trigger_zero_max_messages_uses_default(
+    converter, default_proto
+):
+    """Tests that a `max_messages` of 0, the same as unset, falls back to 1."""
+    v1_trigger = _make_pubsub_event_trigger_proto()
+    v1_trigger.event_trigger.events[0].source.pubsub.max_messages = 0
+
+    internal_trigger = converter.convert_trigger(v1_trigger, default_proto)
+
+    assert internal_trigger.events[0].source.max_messages == 1
+
+
+def test_convert_to_internal_model_forwards_defaults_to_event_trigger(
+    converter,
+):
+    """Tests that pipeline defaults reach the event trigger conversion."""
+    pipeline_proto = json_format.ParseDict(
+        {
+            "model_version": "1.0",
+            "pipeline_id": "event-pipe",
+            "runner": "airflow",
+            "defaults": {
+                "project_id": "pipeline-project",
+                "location": "us-central1",
+            },
+            "actions": [
+                {
+                    "python": {
+                        "name": "py_task",
+                        "main_file_path": "script.py",
+                        "python_callable": "run",
+                    }
+                }
+            ],
+        },
+        v1_protos.OrchestrationPipeline(),
+    )
+    pipeline_proto.triggers.append(_make_pubsub_event_trigger_proto())
+
+    internal = converter.convert_to_internal_model(pipeline_proto)
+
+    assert len(internal.triggers) == 1
+    assert internal.triggers[0].events[0].source.project_id == (
+        "pipeline-project"
+    )
+
+
 if __name__ == "__main__":
     unittest.main()
