@@ -372,9 +372,6 @@ def _generate_dag(
             None,
         )
 
-        if metadata.prevent_auto_executions():
-            internal_pipeline.triggers = []
-
         tags = metadata.generate_tags(
             owner=internal_pipeline.metadata.owner,
             customer_tags=internal_pipeline.metadata.tags,
@@ -384,7 +381,9 @@ def _generate_dag(
             schedule_trigger=schedule_trigger,
         )
 
-        # Step 3: Generate DAG
+        # Step 3: Generate DAG. Without automatic runs the DAG gets no
+        # schedule, but the pipeline keeps its triggers: tasks of runs that
+        # already started still read them.
         dag = core.generate(
             internal_pipeline,
             tags,
@@ -392,6 +391,7 @@ def _generate_dag(
             data_root,
             bundle_id,
             pipeline_id,
+            prevent_auto_executions=metadata.prevent_auto_executions(),
         )
 
         # Step 4: Validate DAG (TODO: Should be Airflow version specific)

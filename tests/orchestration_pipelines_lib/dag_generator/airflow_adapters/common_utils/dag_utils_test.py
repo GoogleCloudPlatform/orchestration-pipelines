@@ -29,6 +29,7 @@ from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.dag
     _configure_dag_schedule,
     _create_init_task,
     _create_tasks,
+    _reject_event_trigger,
     _set_dependencies,
     extract_additional_notes,
     generate,
@@ -37,6 +38,12 @@ from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.tas
     create_schedule_trigger_task,
 )
 from orchestration_pipelines_lib.internal_models.pipeline import ParameterModel
+from orchestration_pipelines_lib.internal_models.triggers import (
+    EventModel,
+    EventTriggerModel,
+    PubSubTriggerModel,
+    ScheduleTriggerModel,
+)
 from tests.conftest import IS_AIRFLOW_2
 
 try:
@@ -516,6 +523,91 @@ def test_configure_dag_schedule_without_end_time_sets_end_date_none(
     assert dag_kwargs["catchup"] is False
 
 
+def _make_event_trigger(**pubsub_kwargs: Any) -> EventTriggerModel:
+    """Builds an event trigger model with a single Pub/Sub event."""
+    pubsub_kwargs.setdefault("project_id", "my-gcp-project")
+    return EventTriggerModel(
+        type="event_trigger",
+        events=[
+            EventModel(
+                name="sales_order_received",
+                source=PubSubTriggerModel(
+                    subscription="sales-orders-sub", **pubsub_kwargs
+                ),
+            )
+        ],
+    )
+
+
+def _make_schedule_trigger() -> ScheduleTriggerModel:
+    """Builds a cron schedule trigger model."""
+    return ScheduleTriggerModel(
+        type="schedule",
+        scheduleInterval="0 9 * * *",
+        startTime="2026-01-01T00:00:00",
+        catchup=False,
+    )
+
+
+def test_configure_dag_schedule_with_event_trigger_calls_adapter():
+    """Test an event trigger is handed to the adapter's function."""
+    dag_kwargs: DAGKwargs = {"dag_id": "event-driven-sales-pipeline"}
+    event_trigger = _make_event_trigger()
+    create_event_trigger_task = MagicMock()
+
+    _configure_dag_schedule(
+        dag_kwargs, [event_trigger], create_event_trigger_task
+    )
+
+    create_event_trigger_task.assert_called_once_with(dag_kwargs, event_trigger)
+
+
+@pytest.mark.parametrize(
+    "make_triggers",
+    [
+        pytest.param(
+            lambda: [_make_event_trigger(), _make_event_trigger()],
+            id="two_event_triggers",
+        ),
+        pytest.param(
+            lambda: [_make_event_trigger(), _make_schedule_trigger()],
+            id="event_then_schedule",
+        ),
+        pytest.param(
+            lambda: [_make_schedule_trigger(), _make_event_trigger()],
+            id="schedule_then_event",
+        ),
+    ],
+)
+def test_configure_dag_schedule_rejects_combined_event_triggers(make_triggers):
+    """Test mixing an event trigger with any other trigger fails fast."""
+    dag_kwargs: DAGKwargs = {"dag_id": "event-driven-sales-pipeline"}
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            "Combining multiple event triggers or mixing event and schedule "
+            "triggers is not supported"
+        ),
+    ):
+        _configure_dag_schedule(dag_kwargs, make_triggers())
+
+    assert "schedule" not in dag_kwargs
+
+
+def test_configure_dag_schedule_rejects_event_trigger_without_support():
+    """Test an event trigger fails when the adapter does not support it."""
+    dag_kwargs: DAGKwargs = {"dag_id": "test_dag"}
+
+    with pytest.raises(
+        NotImplementedError,
+        match="Event triggers are only supported in Airflow 3",
+    ):
+        _configure_dag_schedule(dag_kwargs, [_make_event_trigger()])
+
+    assert "schedule" not in dag_kwargs
+
+
 @pytest.fixture
 def init_task_setup():
     """Sets up the mock DAG and documentation notes for the initialization
@@ -836,7 +928,7 @@ def test_generate_with_valid_pipeline_orchestrates_dag_creation(
         mock_adapter_imports.get_param_class,
     )
     mock_configure_dag_schedule.assert_called_once_with(
-        mock_kwargs_in, mock_pipeline.triggers
+        mock_kwargs_in, mock_pipeline.triggers, _reject_event_trigger
     )
     MockDAG.assert_called_once_with(**mock_kwargs_in)
     mock_dag_instance = MockDAG.return_value
@@ -912,6 +1004,34 @@ def test_generate_with_basic_pipeline_creates_dag_and_init_task(
         on_success_callback=[ANY],
     )
     assert dag == mock_dag_class.return_value
+
+
+def test_generate_without_auto_executions_keeps_triggers_without_schedule(
+    mock_pipeline, patch_airflow, mock_bundle_id, mock_pipeline_id
+):
+    """Test prevented automatic runs give no schedule and keep the triggers."""
+    mock_pipeline.triggers = [_make_schedule_trigger()]
+
+    generate(
+        pipeline=mock_pipeline,
+        tags=[],
+        dag_notes="",
+        data_root="/test/root",
+        bundle_id=mock_bundle_id,
+        pipeline_id=mock_pipeline_id,
+        versioned_deps=AirflowVersionedDependencies(
+            adapter_imports=MagicMock(),
+            resolve_latest_pipeline_dag_id=MagicMock(),
+            emails_callback=MagicMock(),
+            init_pipeline_context=MagicMock(),
+        ),
+        prevent_auto_executions=True,
+    )
+
+    dag_kwargs = patch_airflow.call_args.kwargs
+    assert dag_kwargs["schedule"] is None
+    assert "start_date" not in dag_kwargs
+    assert len(mock_pipeline.triggers) == 1
 
 
 @patch(f"{TARGET_MODULE}.task_utils.create_schedule_trigger_task")

@@ -42,6 +42,7 @@ from airflow.providers.google.cloud.operators.vertex_ai import (
 )
 
 from orchestration_pipelines_lib import api
+from orchestration_pipelines_lib.dag_generator import core
 from orchestration_pipelines_lib.utils import file_manager
 from orchestration_pipelines_lib.utils.runtime_resolver import (
     AirflowSkipException,
@@ -911,6 +912,38 @@ def test_generate_dag_worker_path(
     assert expected_dag_id in globals_dict
     mock_get_manifest.assert_not_called()
     mock_get_versions.assert_not_called()
+
+
+def test_generate_dag_worker_path_keeps_triggers_without_schedule() -> None:
+    """Tests the worker path gives no schedule and keeps the triggers."""
+    pipeline_id = "python-script-pipeline"
+    expected_dag_id = _get_expected_dag_id(pipeline_id)
+    dags_folder = os.path.join(
+        _get_data_root_path(),
+        _TEST_BUNDLE_ID,
+        "versions",
+        _TEST_DEFAULT_VERSION_ID,
+    )
+    globals_dict = {}
+
+    with (
+        patch.dict(
+            os.environ,
+            {"DAGS_FOLDER": dags_folder, "AIRFLOW_CTX_DAG_ID": expected_dag_id},
+        ),
+        patch.object(core, "generate", wraps=core.generate) as spy_generate,
+    ):
+        api.generate_dags(
+            _get_data_root_path(),
+            _TEST_BUNDLE_ID,
+            pipeline_id,
+            globals_dict,
+        )
+
+    dag = globals_dict[expected_dag_id]
+    schedule = dag.schedule_interval if IS_AIRFLOW_2 else dag.schedule  # type: ignore
+    assert schedule in [None, ""]
+    assert len(spy_generate.call_args.args[0].triggers) == 1
 
 
 @patch("time.sleep", return_value=None)

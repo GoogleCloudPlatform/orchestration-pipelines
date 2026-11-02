@@ -21,6 +21,7 @@ from orchestration_pipelines_lib.dag_generator.airflow_adapters.airflow_3 import
     airflow_client_utils,
     email_utils,
     query_utils,
+    trigger_utils,
 )
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils import (  # noqa: E501
     dag_utils,
@@ -44,6 +45,7 @@ def get_deps() -> dag_utils.AirflowVersionedDependencies:
         ),
         emails_callback=email_utils.send_notification_email,
         init_pipeline_context=init_orchestration_pipeline_context,
+        create_event_trigger_task=trigger_utils.create_event_trigger_task,
     )
 
 

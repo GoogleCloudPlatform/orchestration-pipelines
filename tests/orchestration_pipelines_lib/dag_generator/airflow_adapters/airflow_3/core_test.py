@@ -19,6 +19,9 @@ from airflow_client.client import ApiException
 from airflow_client.client.exceptions import ServiceException
 from tenacity import RetryError
 
+from orchestration_pipelines_lib.dag_generator.airflow_adapters.airflow_3 import (  # noqa: E501
+    trigger_utils,
+)
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.airflow_3.core import (  # noqa: E501
     _calculate_updates,
     _get_task_instances,
@@ -607,6 +610,16 @@ def test_get_deps_returns_expected_dependencies():
     deps = get_deps()
 
     assert isinstance(deps, dag_utils.AirflowVersionedDependencies)
+
+
+def test_get_deps_provides_event_trigger_support():
+    """Tests that the Airflow 3 dependencies schedule event triggers."""
+    deps = get_deps()
+
+    assert (
+        deps.create_event_trigger_task
+        is trigger_utils.create_event_trigger_task
+    )
 
 
 @pytest.fixture

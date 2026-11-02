@@ -77,6 +77,11 @@ class DAGKwargs(TypedDict, total=False):
     params: dict[str, Any]
 
 
+def _reject_event_trigger(dag_kwargs: DAGKwargs, event_trigger: Any) -> None:
+    """Rejects event triggers for adapters that do not support them."""
+    raise NotImplementedError("Event triggers are only supported in Airflow 3.")
+
+
 @dataclass(frozen=True, slots=True)
 class AirflowVersionedDependencies:
     """Airflow version-specific dependencies required for DAG generation."""
@@ -85,6 +90,7 @@ class AirflowVersionedDependencies:
     resolve_latest_pipeline_dag_id: Callable[[str, str | None], str]
     emails_callback: Callable[[list[str], bool, "Context"], None]
     init_pipeline_context: Callable[..., None]
+    create_event_trigger_task: Callable[..., None] = _reject_event_trigger
 
 
 def generate(
@@ -95,6 +101,7 @@ def generate(
     bundle_id: str | None,
     pipeline_id: str,
     versioned_deps: AirflowVersionedDependencies,
+    prevent_auto_executions: bool = False,
 ) -> "DAG":
     """Generates the Airflow DAG for the given pipeline model.
 
@@ -107,7 +114,11 @@ def generate(
         pipeline_id: The ID of the pipeline.
         versioned_deps: Object containing Airflow version-specific dependencies
             (adapter_imports, resolve_latest_pipeline_dag_id,
-            emails_callback, init_pipeline_context).
+            emails_callback, init_pipeline_context,
+            create_event_trigger_task).
+        prevent_auto_executions: Whether the DAG must have no schedule, for
+            example for a paused pipeline. The triggers of the pipeline are
+            then ignored for scheduling.
 
     Returns:
         The fully constructed Airflow DAG.
@@ -136,7 +147,14 @@ def generate(
         versioned_deps.resolve_latest_pipeline_dag_id,
         adapter_imports.get_param_class,
     )
-    _configure_dag_schedule(dag_kwargs, pipeline.triggers)
+    if prevent_auto_executions:
+        dag_kwargs["schedule"] = None
+    else:
+        _configure_dag_schedule(
+            dag_kwargs,
+            pipeline.triggers,
+            versioned_deps.create_event_trigger_task,
+        )
 
     dag = DAG(**dag_kwargs)
     _create_init_task(
@@ -250,11 +268,27 @@ def _build_dag_kwargs(
 
 
 def _configure_dag_schedule(
-    dag_kwargs: DAGKwargs, triggers: list["AnyTrigger"]
+    dag_kwargs: DAGKwargs,
+    triggers: list["AnyTrigger"],
+    create_event_trigger_task: Callable[..., None] = _reject_event_trigger,
 ):
     from orchestration_pipelines_lib.internal_models.triggers import (
+        EventTriggerModel,
         ScheduleTriggerModel,
     )
+
+    event_triggers = [t for t in triggers if isinstance(t, EventTriggerModel)]
+    has_schedule_trigger = any(
+        isinstance(t, ScheduleTriggerModel) for t in triggers
+    )
+    if len(event_triggers) > 1 or (event_triggers and has_schedule_trigger):
+        raise ValueError(
+            "Combining multiple event triggers or mixing event and schedule "
+            "triggers is not supported."
+        )
+    if event_triggers:
+        create_event_trigger_task(dag_kwargs, event_triggers[0])
+        return
 
     schedule_trigger = next(
         (t for t in triggers if isinstance(t, ScheduleTriggerModel)),

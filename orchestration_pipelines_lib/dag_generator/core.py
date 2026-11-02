@@ -34,6 +34,7 @@ def generate(
     data_root: str,
     bundle_id: str | None,
     pipeline_id: str,
+    prevent_auto_executions: bool = False,
 ) -> Any:
     """Generates the pipeline DAG.
 
@@ -47,6 +48,7 @@ def generate(
         data_root: The root directory for the pipeline data.
         bundle_id: The ID of the bundle.
         pipeline_id: The ID of the pipeline.
+        prevent_auto_executions: Whether the DAG must have no schedule.
 
     Returns:
         The generated DAG object.
@@ -61,6 +63,7 @@ def generate(
         bundle_id,
         pipeline_id,
         adapter.get_deps(),
+        prevent_auto_executions,
     )
 
 
