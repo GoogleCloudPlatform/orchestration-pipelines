@@ -1382,22 +1382,37 @@ def base_pipeline():
     )
 
 
-def _make_pubsub_event_trigger(**pubsub_kwargs) -> Trigger:
-    """Builds an event trigger with a single Pub/Sub event."""
-    return Trigger(
-        event_trigger=EventTrigger(
-            events=[
-                Event(
-                    name="sales_order",
-                    source=EventSource(
-                        pubsub=PubSubTrigger(
-                            subscription="sales-orders-sub", **pubsub_kwargs
-                        )
-                    ),
-                )
-            ]
-        )
+def _make_pubsub_event(name: str = "sales_order", **pubsub_kwargs) -> Event:
+    """Builds an event backed by a Pub/Sub subscription."""
+    pubsub_kwargs.setdefault("subscription", "sales-orders-sub")
+    return Event(
+        name=name, source=EventSource(pubsub=PubSubTrigger(**pubsub_kwargs))
     )
+
+
+def _make_event_trigger(*events: Event, **event_trigger_kwargs) -> Trigger:
+    """Builds an event trigger from the given events."""
+    return Trigger(
+        event_trigger=EventTrigger(events=list(events), **event_trigger_kwargs)
+    )
+
+
+def _make_pubsub_event_trigger(**event_kwargs) -> Trigger:
+    """Builds an event trigger with a single Pub/Sub event."""
+    return _make_event_trigger(_make_pubsub_event(**event_kwargs))
+
+
+def _declare_string_parameters(
+    pipeline: OrchestrationPipeline, *names: str
+) -> None:
+    """Declares top-level string parameters on the pipeline."""
+    for name in names:
+        pipeline.parameters[name].CopyFrom(
+            Parameter(
+                type=Parameter.Type.string,
+                default_value=struct_pb2.Value(string_value=""),
+            )
+        )
 
 
 @pytest.mark.parametrize("pubsub_kwargs", [{}, {"max_messages": 0}])
@@ -2386,6 +2401,371 @@ def test_parse_indexed_segment_rejects_invalid_or_unindexed(
     result = parse_indexed_segment(segment)
 
     assert result is None
+
+
+def test_valid_event_trigger_and_parameters_succeeds(base_pipeline):
+    """Tests that an event trigger with event parameters passes validation."""
+    _declare_string_parameters(
+        base_pipeline,
+        "region",
+        "order_id",
+        "raw_data",
+        "msg_id",
+        "pub_time",
+        "ord_key",
+    )
+    base_pipeline.triggers.append(
+        _make_event_trigger(
+            _make_pubsub_event(project_id="my-gcp-project"),
+            parameters={
+                "region": "${ events.sales_order.attributes.region }",
+                "order_id": "${ events.sales_order.json.order_id }",
+                "raw_data": "${ events.sales_order.data }",
+                "msg_id": "${ events.sales_order.message_id }",
+                "pub_time": "${ events.sales_order.publish_time }",
+                "ord_key": "${ events.sales_order.ordering_key }",
+            },
+        )
+    )
+    base_pipeline.actions[0].python.dynamic_bindings["execution_timeout"] = (
+        "parameters.region == 'us-central1' ? '10m' : '20m'"
+    )
+
+    PipelineValidator.validate(base_pipeline)
+
+
+@pytest.mark.parametrize(
+    ("make_trigger", "error_pattern"),
+    [
+        pytest.param(
+            Trigger,
+            r"': trigger type \('schedule' or 'event_trigger'\) must be "
+            r"specified",
+            id="no_trigger_type",
+        ),
+        pytest.param(
+            _make_event_trigger,
+            r"\.event_trigger\.events': must have at least 1 items, but has 0",
+            id="no_events",
+        ),
+        pytest.param(
+            lambda: _make_event_trigger(
+                _make_pubsub_event("ev1"), _make_pubsub_event("ev2")
+            ),
+            r"\.event_trigger\.events': must have at most 1 item, but has 2",
+            id="two_events",
+        ),
+        pytest.param(
+            lambda: _make_pubsub_event_trigger(name="invalid-name"),
+            r"\.event_trigger\.events\[0\]\.name': value 'invalid-name' does "
+            r"not match regex pattern",
+            id="invalid_event_name",
+        ),
+        pytest.param(
+            lambda: _make_event_trigger(Event(name="valid_name")),
+            r"\.event_trigger\.events\[0\]\.source': field is required",
+            id="missing_source",
+        ),
+        pytest.param(
+            lambda: _make_event_trigger(
+                Event(name="valid_name", source=EventSource())
+            ),
+            r"\.event_trigger\.events\[0\]\.source': event source type "
+            r"\('pubsub'\) must be specified",
+            id="empty_source",
+        ),
+        pytest.param(
+            lambda: _make_pubsub_event_trigger(subscription=""),
+            r"\.event_trigger\.events\[0\]\.source\.pubsub\.subscription': "
+            r"field is required",
+            id="empty_subscription",
+        ),
+        pytest.param(
+            lambda: _make_pubsub_event_trigger(poke_interval="not-a-duration"),
+            r"\.event_trigger\.events\[0\]\.source\.pubsub\.poke_interval': "
+            r"Invalid duration format",
+            id="invalid_poke_interval",
+        ),
+        pytest.param(
+            lambda: _make_event_trigger(
+                _make_pubsub_event(),
+                parameters={"bad-key": "${ events.sales_order.data }"},
+            ),
+            r"\.event_trigger\.parameters\.<bad-key>': value 'bad-key' does "
+            r"not match regex pattern",
+            id="invalid_parameter_name",
+        ),
+    ],
+)
+def test_event_trigger_validation_errors(
+    base_pipeline, make_trigger, error_pattern
+):
+    """Tests that invalid event trigger definitions are rejected."""
+    base_pipeline.triggers.append(make_trigger())
+
+    with pytest.raises(
+        ValueError, match=rf"Error for field 'triggers\[0\]{error_pattern}"
+    ):
+        PipelineValidator.validate(base_pipeline)
+
+
+def _bind_action_field_to_event(pipeline: OrchestrationPipeline) -> None:
+    """Binds a field of the first action to an `events.*` expression."""
+    pipeline.actions[0].python.dynamic_bindings["execution_timeout"] = (
+        "events.sales_order.data"
+    )
+
+
+def _bind_action_run_if_to_event(pipeline: OrchestrationPipeline) -> None:
+    """Makes `run_if` of the first action read an `events.*` expression."""
+    pipeline.actions[
+        0
+    ].python.run_if = "has(events.sales_order.attributes.region)"
+
+
+def _bind_default_location_to_event(pipeline: OrchestrationPipeline) -> None:
+    """Binds `defaults.location` to an `events.*` expression."""
+    pipeline.defaults.location = ""
+    pipeline.dynamic_bindings["defaults.location"] = "events.sales_order.data"
+
+
+@pytest.mark.parametrize(
+    ("reference_events", "field_path"),
+    [
+        pytest.param(
+            _bind_action_field_to_event,
+            r"actions\[0\]\.python\.execution_timeout",
+            id="action_field",
+        ),
+        pytest.param(
+            _bind_action_run_if_to_event,
+            r"actions\[0\]\.python\.run_if",
+            id="action_run_if",
+        ),
+        pytest.param(
+            _bind_default_location_to_event,
+            r"defaults\.location",
+            id="pipeline_defaults",
+        ),
+    ],
+)
+def test_events_reference_outside_event_trigger_parameters_fails(
+    base_pipeline, reference_events, field_path
+):
+    """Tests that `events.*` is rejected outside `event_trigger.parameters`."""
+    base_pipeline.triggers.append(_make_pubsub_event_trigger())
+    reference_events(base_pipeline)
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            rf"Error for field '{field_path}': 'events\.\*' can only be "
+            r"referenced in 'event_trigger\.parameters'"
+        ),
+    ):
+        PipelineValidator.validate(base_pipeline)
+
+
+def test_events_reference_without_event_trigger_fails(base_pipeline):
+    """Tests that `events.*` is rejected when no event trigger is defined."""
+    _bind_action_field_to_event(base_pipeline)
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"Error for field 'actions\[0\]\.python\.execution_timeout': "
+            r"'events\.\*' can only be referenced in "
+            r"'event_trigger\.parameters'"
+        ),
+    ):
+        PipelineValidator.validate(base_pipeline)
+
+
+def _bind_default_project_id_to_parameter(
+    pipeline: OrchestrationPipeline,
+) -> None:
+    """Binds `defaults.project_id` to a `parameters.*` expression."""
+    pipeline.defaults.project_id = ""
+    pipeline.dynamic_bindings["defaults.project_id"] = "parameters.env"
+
+
+def test_pubsub_event_without_literal_project_id_fails(base_pipeline):
+    """Tests that a Pub/Sub event needs a project ID known when parsing."""
+    _bind_default_project_id_to_parameter(base_pipeline)
+    base_pipeline.triggers.append(_make_pubsub_event_trigger())
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"Error for field 'triggers\[0\]\.event_trigger\.events\[0\]"
+            r"\.source\.pubsub\.project_id': field is required when "
+            r"'defaults\.project_id' is not a literal value"
+        ),
+    ):
+        PipelineValidator.validate(base_pipeline)
+
+
+def test_pubsub_event_with_own_project_id_allows_dynamic_default(
+    base_pipeline,
+):
+    """Tests that an event with its own project ID needs no literal default."""
+    _bind_default_project_id_to_parameter(base_pipeline)
+    base_pipeline.triggers.append(
+        _make_pubsub_event_trigger(project_id="my-gcp-project")
+    )
+
+    PipelineValidator.validate(base_pipeline)
+
+
+_EVENT_PARAMETERS_SCOPE_ERROR = (
+    r"event trigger parameters can only reference 'events\.\*', not "
+    r"'parameters\.\*', 'run\.\*' or 'outputs\.\*'"
+)
+
+
+@pytest.mark.parametrize(
+    ("template", "error_pattern"),
+    [
+        pytest.param(
+            "static_not_cel",
+            r"value 'static_not_cel' must be a valid '\$\{ \.\.\. \}' CEL "
+            r"expression",
+            id="not_a_cel_expression",
+        ),
+        pytest.param(
+            "prefix-${ events.sales_order.data }",
+            r"Mid-string interpolation is not supported",
+            id="mid_string_interpolation",
+        ),
+        pytest.param(
+            "${ }",
+            r"Empty CEL expression",
+            id="empty_expression",
+        ),
+        pytest.param(
+            "${ events.sales_order.unknown_field }",
+            r"Invalid or unknown reference "
+            r"'events\.sales_order\.unknown_field'",
+            id="unknown_event_field",
+        ),
+        pytest.param(
+            "${ events.other_event.data }",
+            r"CEL expression references undefined event 'other_event'",
+            id="undefined_event",
+        ),
+        pytest.param(
+            "${ parameters.env }",
+            _EVENT_PARAMETERS_SCOPE_ERROR,
+            id="parameters_reference",
+        ),
+        pytest.param(
+            "${ run.trigger_date }",
+            _EVENT_PARAMETERS_SCOPE_ERROR,
+            id="run_reference",
+        ),
+        pytest.param(
+            "${ events.sales_order.data + run.id }",
+            _EVENT_PARAMETERS_SCOPE_ERROR,
+            id="run_reference_next_to_event",
+        ),
+        pytest.param(
+            "${ outputs.step_1.value }",
+            _EVENT_PARAMETERS_SCOPE_ERROR,
+            id="outputs_reference",
+        ),
+    ],
+)
+def test_event_trigger_parameter_template_errors(
+    base_pipeline, template, error_pattern
+):
+    """Tests that invalid `event_trigger.parameters` templates are rejected."""
+    _declare_string_parameters(base_pipeline, "region")
+    trigger = _make_pubsub_event_trigger()
+    trigger.event_trigger.parameters["region"] = template
+    base_pipeline.triggers.append(trigger)
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"Error for field 'triggers\[0\]\.event_trigger\.parameters"
+            rf"\['region'\]': {error_pattern}"
+        ),
+    ):
+        PipelineValidator.validate(base_pipeline)
+
+
+def test_event_trigger_parameter_not_declared_fails(base_pipeline):
+    """Tests that an event parameter must be a declared pipeline parameter."""
+    base_pipeline.triggers.append(
+        _make_event_trigger(
+            _make_pubsub_event(),
+            parameters={"region": "${ events.sales_order.attributes.region }"},
+        )
+    )
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"Error for field 'triggers\[0\]\.event_trigger\.parameters"
+            r"\['region'\]': parameter 'region' is not declared in the "
+            r"pipeline 'parameters'"
+        ),
+    ):
+        PipelineValidator.validate(base_pipeline)
+
+
+def _make_schedule_trigger() -> Trigger:
+    """Builds a valid cron schedule trigger."""
+    return Trigger(
+        schedule=ScheduleTrigger(
+            interval="0 9 * * *", start_time="2026-01-01T00:00:00"
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "make_triggers",
+    [
+        pytest.param(
+            lambda: [
+                _make_pubsub_event_trigger(),
+                _make_pubsub_event_trigger(),
+            ],
+            id="two_event_triggers",
+        ),
+        pytest.param(
+            lambda: [_make_pubsub_event_trigger(), _make_schedule_trigger()],
+            id="event_then_schedule",
+        ),
+        pytest.param(
+            lambda: [_make_schedule_trigger(), _make_pubsub_event_trigger()],
+            id="schedule_then_event",
+        ),
+    ],
+)
+def test_event_trigger_combined_with_other_triggers_fails(
+    base_pipeline, make_triggers
+):
+    """Tests that an event trigger must be the pipeline's only trigger."""
+    base_pipeline.triggers.extend(make_triggers())
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"Error for field 'triggers': combining an event_trigger with "
+            r"other triggers is not yet supported"
+        ),
+    ):
+        PipelineValidator.validate(base_pipeline)
+
+
+def test_multiple_schedule_triggers_are_still_allowed(base_pipeline):
+    """Tests that the combination rule only applies to event triggers."""
+    base_pipeline.triggers.extend(
+        [_make_schedule_trigger(), _make_schedule_trigger()]
+    )
+
+    PipelineValidator.validate(base_pipeline)
 
 
 if __name__ == "__main__":

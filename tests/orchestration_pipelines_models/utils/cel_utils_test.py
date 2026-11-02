@@ -33,6 +33,12 @@ from orchestration_pipelines_models.utils import cel_utils
         ("${HOME}/data", True, None, False),
         ("echo ${AIP_MODEL_DIR} && echo ${USER:-default}", True, None, False),
         ("echo ${spark.yarn.app.container.log.dir}", True, None, False),
+        (
+            "${ events.sales_order.data }",
+            True,
+            "events.sales_order.data",
+            True,
+        ),
     ],
 )
 def test_extract_and_has_cel_reference(
@@ -252,6 +258,38 @@ def test_validate_and_analyze_cel_warns_on_non_identifier_outputs(
         ("has(outputs.task_a.invalid)", r"Invalid 'has\(\)' argument"),
         ("has(outputs.action-name.invalid)", r"Invalid 'has\(\)' argument"),
         ("has(run.bad)", r"Invalid 'has\(\)' argument"),
+        (
+            "events.sales_order",
+            "Invalid or unknown reference 'events.sales_order'",
+        ),
+        (
+            "events.sales_order.unknown_field",
+            "Invalid or unknown reference 'events.sales_order.unknown_field'",
+        ),
+        (
+            "events.sales_order.data.sub",
+            "Invalid or unknown reference 'events.sales_order.data.sub'",
+        ),
+        (
+            "events.sales_order.attributes",
+            "Invalid or unknown reference 'events.sales_order.attributes'",
+        ),
+        (
+            "has(events.sales_order.unknown_field)",
+            r"Invalid 'has\(\)' argument",
+        ),
+        ("events", "Invalid or unknown reference 'events'"),
+        (
+            "events.sales_order.attributes.region.sub",
+            "Invalid or unknown reference "
+            "'events.sales_order.attributes.region.sub'",
+        ),
+        ("has(events.sales_order.data.sub)", r"Invalid 'has\(\)' argument"),
+        ('events[""].data', "Invalid or unknown reference"),
+        (
+            'events.sales_order.attributes[""]',
+            "Invalid or unknown reference",
+        ),
     ],
 )
 def test_validate_and_analyze_cel_invalid(invalid_expr, error_pattern):
@@ -287,3 +325,31 @@ def test_normalize_cel_expression_rewrites_hyphenated_outputs():
     with pytest.warns(UserWarning, match='outputs\\["my-step"\\]') as rec2:
         cel_utils.validate_and_analyze_cel("outputs.my-step.value")
     assert rec2[0].filename == __file__
+
+
+@pytest.mark.parametrize(
+    ("expr", "expected_events"),
+    [
+        ("${ events.sales_order.data }", {"sales_order"}),
+        ("${ events.sales_order.attributes.region }", {"sales_order"}),
+        ("${ events.sales_order.attributes['region-id'] }", {"sales_order"}),
+        ("${ events.sales_order.message_id }", {"sales_order"}),
+        ("${ events.sales_order.publish_time }", {"sales_order"}),
+        ("${ events.sales_order.ordering_key }", {"sales_order"}),
+        ("${ events.sales_order.json }", {"sales_order"}),
+        ("${ events.sales_order.json.order_id }", {"sales_order"}),
+        ("${ events.sales_order.json.nested.item_id }", {"sales_order"}),
+        (
+            "${ has(events.sales_order.attributes.region) "
+            "? events.sales_order.attributes.region : 'us-central1' }",
+            {"sales_order"},
+        ),
+        ("${ has(events.sales_order) }", {"sales_order"}),
+        ("${ has(events.sales_order.attributes) }", {"sales_order"}),
+    ],
+)
+def test_validate_and_analyze_cel_events_valid(expr, expected_events):
+    """Tests that valid `events.*` references report the referenced events."""
+    analysis = cel_utils.validate_and_analyze_cel(expr)
+
+    assert analysis.events == expected_events

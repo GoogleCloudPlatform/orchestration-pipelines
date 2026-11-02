@@ -2237,5 +2237,81 @@ def test_build_preserves_explicit_exponential_backoff_default_field_presence():
     assert not action_eb.HasField("randomize_jitter")
 
 
+def test_build_event_trigger_with_parameters_and_action_bindings():
+    pipeline_def = _make_pipeline(
+        parameters={
+            "region": {"type": "string", "default": "us-central1"},
+            "order_id": {"type": "number", "default": 0},
+        },
+        triggers=[
+            {
+                "eventTrigger": {
+                    "events": [
+                        {
+                            "name": "sales_order_received",
+                            "source": {
+                                "pubsub": {
+                                    "projectId": "my-gcp-project",
+                                    "subscription": "sales-orders-sub",
+                                    "maxMessages": 1,
+                                    "pokeInterval": "15s",
+                                    "impersonationChain": [
+                                        "sa@my-gcp-project.iam.gserviceaccount.com"
+                                    ],
+                                }
+                            },
+                        }
+                    ],
+                    "parameters": {
+                        "region": "${ events.sales_order_received.attributes.region }",
+                        "order_id": "${ events.sales_order_received.json.order_id }",
+                    },
+                }
+            }
+        ],
+        actions=[
+            {
+                "sql": {
+                    "name": "aggregate_regional_sales",
+                    "engine": {"bigquery": {"location": "us-central1"}},
+                    "query": {
+                        "inline": "CALL analytics.aggregate_region(@region, @order_id)"
+                    },
+                    "params": {
+                        "region": "${ parameters.region }",
+                        "order_id": "${ parameters.order_id }",
+                    },
+                }
+            }
+        ],
+    )
+
+    pipeline = OrchestrationPipelineBuilder.build(pipeline_def)
+
+    assert len(pipeline.triggers) == 1
+    trigger = pipeline.triggers[0]
+    assert trigger.HasField("event_trigger")
+    event_trigger = trigger.event_trigger
+    assert len(event_trigger.events) == 1
+    event = event_trigger.events[0]
+    assert event.name == "sales_order_received"
+    assert event.source.pubsub.project_id == "my-gcp-project"
+    assert event.source.pubsub.subscription == "sales-orders-sub"
+    assert event.source.pubsub.max_messages == 1
+    assert event.source.pubsub.poke_interval == "15s"
+    assert list(event.source.pubsub.impersonation_chain) == [
+        "sa@my-gcp-project.iam.gserviceaccount.com"
+    ]
+    assert dict(event_trigger.parameters) == {
+        "region": "${ events.sales_order_received.attributes.region }",
+        "order_id": "${ events.sales_order_received.json.order_id }",
+    }
+    assert dict(pipeline.dynamic_bindings) == {}
+    assert dict(pipeline.actions[0].sql.dynamic_bindings) == {
+        "params.region": "parameters.region",
+        "params.order_id": "parameters.order_id",
+    }
+
+
 if __name__ == "__main__":
     unittest.main()

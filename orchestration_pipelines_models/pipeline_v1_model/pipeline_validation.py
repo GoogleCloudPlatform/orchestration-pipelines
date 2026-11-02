@@ -851,6 +851,7 @@ class PipelineValidator:
     ):
         """Validates action uniqueness and dependencies at pipeline level."""
         cls._validate_parameters(pipeline)
+        cls._validate_triggers(pipeline)
 
         action_name_map = {}  # Maps action name to its index in the pipeline.
         actions_by_name: dict[str, Message] = {}
@@ -958,6 +959,108 @@ class PipelineValidator:
                 )
 
     @classmethod
+    def _validate_triggers(cls, pipeline: Message) -> None:
+        """Validates triggers and event trigger parameter templates."""
+        has_event_trigger = any(
+            trigger.WhichOneof("trigger") == "event_trigger"
+            for trigger in pipeline.triggers
+        )
+        if has_event_trigger and len(pipeline.triggers) > 1:
+            raise ValueError(
+                "Error for field 'triggers': combining an event_trigger with "
+                "other triggers is not yet supported."
+            )
+
+        for i, trigger in enumerate(pipeline.triggers):
+            trigger_type = trigger.WhichOneof("trigger")
+            if trigger_type is None:
+                raise ValueError(
+                    f"Error for field 'triggers[{i}]': trigger type "
+                    "('schedule' or 'event_trigger') must be specified."
+                )
+            if trigger_type != "event_trigger":
+                continue
+
+            event_trigger = trigger.event_trigger
+            event_trigger_prefix = f"triggers[{i}].event_trigger"
+            if len(event_trigger.events) > 1:
+                raise ValueError(
+                    f"Error for field '{event_trigger_prefix}.events': must "
+                    f"have at most 1 item, but has {len(event_trigger.events)}."
+                )
+
+            event_names: set[str] = set()
+            for j, event in enumerate(event_trigger.events):
+                event_prefix = f"{event_trigger_prefix}.events[{j}]"
+                event_names.add(event.name)
+
+                if (
+                    event.HasField("source")
+                    and event.source.WhichOneof("source") is None
+                ):
+                    raise ValueError(
+                        f"Error for field '{event_prefix}.source': event "
+                        "source type ('pubsub') must be specified."
+                    )
+                if (
+                    event.source.WhichOneof("source") == "pubsub"
+                    and not event.source.pubsub.project_id
+                    and not pipeline.defaults.project_id
+                ):
+                    raise ValueError(
+                        f"Error for field '{event_prefix}.source.pubsub."
+                        "project_id': field is required when "
+                        "'defaults.project_id' is not a literal value: "
+                        "expressions are not resolved for triggers."
+                    )
+
+            for param_name, raw_expr in event_trigger.parameters.items():
+                param_path = (
+                    f"{event_trigger_prefix}.parameters['{param_name}']"
+                )
+                if param_name not in pipeline.parameters:
+                    raise ValueError(
+                        f"Error for field '{param_path}': parameter "
+                        f"'{param_name}' is not declared in the pipeline "
+                        "'parameters'."
+                    )
+                try:
+                    cel_expr = cel_utils.extract_cel_expression(
+                        raw_expr, require_cel_root=False
+                    )
+                except ValueError as e:
+                    raise ValueError(
+                        f"Error for field '{param_path}': {e}"
+                    ) from e
+                if cel_expr is None:
+                    raise ValueError(
+                        f"Error for field '{param_path}': value '{raw_expr}' "
+                        "must be a valid '${ ... }' CEL expression."
+                    )
+                try:
+                    analysis = cel_utils.validate_and_analyze_cel(cel_expr)
+                except ValueError as e:
+                    raise ValueError(
+                        f"Error for field '{param_path}': {e}"
+                    ) from e
+                if (
+                    analysis.output_actions
+                    or analysis.parameters
+                    or analysis.run_fields
+                ):
+                    raise ValueError(
+                        f"Error for field '{param_path}': event trigger "
+                        "parameters can only reference 'events.*', not "
+                        "'parameters.*', 'run.*' or 'outputs.*'."
+                    )
+                for ref_event in sorted(analysis.events):
+                    if ref_event not in event_names:
+                        raise ValueError(
+                            f"Error for field '{param_path}': CEL expression "
+                            f"references undefined event '{ref_event}'."
+                        )
+
+    @classmethod
     def _validate_dynamic_expressions(
         cls,
         pipeline: Message,
@@ -1019,6 +1122,11 @@ class PipelineValidator:
             analysis = cel_utils.validate_and_analyze_cel(raw_expr)
         except ValueError as e:
             raise ValueError(f"Error for field '{field_path}': {e}") from e
+        if analysis.events:
+            raise ValueError(
+                f"Error for field '{field_path}': 'events.*' can only be "
+                "referenced in 'event_trigger.parameters'."
+            )
         for param_name in sorted(analysis.parameters):
             if param_name not in defined_params:
                 raise ValueError(

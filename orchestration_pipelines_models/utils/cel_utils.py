@@ -23,7 +23,12 @@ from typing import NamedTuple
 
 ALLOWED_RUN_FIELDS = frozenset({"id", "trigger_time", "trigger_date"})
 ALLOWED_ACTION_OUTPUT_FIELDS = frozenset({"value", "metadata"})
-ALLOWED_PIPELINE_ROOTS = frozenset({"parameters", "run", "outputs"})
+# Fields of a Pub/Sub message, the only event source so far. To be split per
+# event source type when another source is added.
+ALLOWED_EVENT_FIELDS = frozenset(
+    {"data", "json", "attributes", "message_id", "publish_time", "ordering_key"}
+)
+ALLOWED_PIPELINE_ROOTS = frozenset({"parameters", "run", "outputs", "events"})
 
 # Matches a closed single- or double-quoted string literal (including escapes).
 _STR_LIT = r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\""
@@ -38,9 +43,9 @@ _BRACKET_OR_STR_RE = re.compile(
     rf"(?<!\bin)(?<=[\w\]}}])\s*\[\s*({_STR_LIT})\s*\]"
     rf"|{_SPAN_MASK_RE.pattern}"
 )
-# Matches top-level CEL roots (`parameters`, `outputs`, `run`) or `has(`.
+# Matches top-level CEL roots (`parameters`, `outputs`, `run`, `events`) or `has(`.
 _CEL_ROOT_RE = re.compile(
-    r"(?<![.\w])(?:parameters|outputs|run)\b|(?<!\.)\bhas\s*\("
+    r"(?<![.\w])(?:parameters|outputs|run|events)\b|(?<!\.)\bhas\s*\("
 )
 # Matches `outputs.action_id` where the ID might contain hyphens
 # (e.g., `outputs.my-task`). Uses _SPAN_MASK_RE as an OR branch to ignore
@@ -64,6 +69,28 @@ class CelExpressionAnalysis:
     run_fields: frozenset[str]
     output_actions: frozenset[str]
     guarded_output_actions: frozenset[str]
+    events: frozenset[str] = frozenset()
+
+
+def _is_valid_event_chain(parts: list[str], *, in_has: bool = False) -> bool:
+    """Returns True if `parts` is a valid `events.<name>.<field>` reference.
+
+    Args:
+        parts: The segments of the reference: at least two, none empty.
+        in_has: Whether the reference is the argument of `has(...)`.
+    """
+    if parts[0] != "events":
+        return False
+    if len(parts) == 2:
+        return in_has
+    field = parts[2]
+    if field not in ALLOWED_EVENT_FIELDS:
+        return False
+    if field in ("data", "message_id", "publish_time", "ordering_key"):
+        return len(parts) == 3
+    if field == "attributes":
+        return len(parts) in (3, 4) if in_has else len(parts) == 4
+    return True
 
 
 def _check_outputs_dot_ref(
@@ -205,6 +232,7 @@ def validate_and_analyze_cel(
     run_fields: set[str] = set()
     output_actions: set[str] = set()
     guarded_actions: set[str] = set()
+    referenced_events: set[str] = set()
 
     reference_chains: list[tuple[list[str], bool]] = []
     for raw_arg in _HAS_CALL_RE.findall(tokenized_expr):
@@ -249,6 +277,9 @@ def validate_and_analyze_cel(
                 if is_guarded_by_has:
                     guarded_actions.add(segments[1])
                 continue
+            if _is_valid_event_chain(segments, in_has=is_guarded_by_has):
+                referenced_events.add(segments[1])
+                continue
         reference_path = ".".join(segments)
         raise ValueError(
             f"Invalid 'has()' argument '{reference_path}' in '{normalized}'."
@@ -264,4 +295,5 @@ def validate_and_analyze_cel(
         run_fields=frozenset(run_fields),
         output_actions=frozenset(output_actions),
         guarded_output_actions=frozenset(guarded_actions),
+        events=frozenset(referenced_events),
     )
