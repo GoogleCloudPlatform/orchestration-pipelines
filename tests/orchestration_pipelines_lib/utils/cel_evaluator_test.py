@@ -116,6 +116,33 @@ def test_evaluate_cel_expression_propagates_errors_with_null_comparisons(expr):
         cel_evaluator.evaluate_cel_expression(expr, _CEL_CTX)
 
 
+@pytest.mark.parametrize("expr", ["events.sales_order.data", "size(events)"])
+def test_pipeline_activation_does_not_expose_events(expr):
+    """Tests `events` cannot be read outside `event_trigger.parameters`."""
+    import celpy
+
+    with pytest.raises(
+        celpy.CELEvalError, match="undeclared reference to 'events'"
+    ):
+        cel_evaluator.evaluate_cel_expression(expr, _CEL_CTX)
+
+
+@pytest.mark.parametrize("namespace", ["parameters", "run", "outputs"])
+def test_event_activation_only_exposes_events(namespace):
+    """Tests `event_trigger.parameters` expressions only read `events`."""
+    import celpy
+
+    activation = cel_evaluator.build_event_cel_activation(
+        {"sales_order": {"data": "x"}}
+    )
+
+    assert set(activation) == {"events"}
+    with pytest.raises(
+        celpy.CELEvalError, match=f"undeclared reference to '{namespace}'"
+    ):
+        cel_evaluator.evaluate_with_activation(f"size({namespace})", activation)
+
+
 def test_parse_time_imports_do_not_load_celpy():
     code = (
         "import sys; "

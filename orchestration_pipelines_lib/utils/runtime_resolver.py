@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import copy
 import dataclasses
 import datetime
@@ -211,6 +213,24 @@ class RuntimePipelineContext:
     parameters: Any = None
     dynamicBindings: dict[str, str] | None = None
     v1_defaults_bytes: bytes | None = None
+    # `event_trigger.parameters` of the pipeline: parameter name -> expression.
+    eventTriggerParameters: dict[str, str] | None = None
+
+
+def _read_trigger_expressions(pipeline_model: Any) -> dict[str, str]:
+    """Reads the `event_trigger.parameters` expressions of a pipeline model.
+
+    Returns:
+        Each parameter name with its expression, for example
+        `{"region": "${ events.sales_order.attributes.region }"}`.
+    """
+    expressions: dict[str, str] = {}
+    for trigger in getattr(pipeline_model, "triggers", None) or ():
+        # Other kinds of trigger have no `parameters` and are skipped.
+        trigger_expressions = getattr(trigger, "parameters", None)
+        if isinstance(trigger_expressions, Mapping):
+            expressions.update(trigger_expressions)
+    return expressions
 
 
 def build_runtime_pipeline_context(pipeline: Any) -> RuntimePipelineContext:
@@ -224,51 +244,313 @@ def build_runtime_pipeline_context(pipeline: Any) -> RuntimePipelineContext:
         dynamicBindings=getattr(pipeline, "dynamicBindings", None),
         v1_defaults_bytes=getattr(pipeline, "v1_defaults_bytes", None)
         or getattr(pipeline, "_v1_defaults_bytes", None),
+        eventTriggerParameters=_read_trigger_expressions(pipeline) or None,
     )
 
 
+def _get_asset_event_field(asset_event: Any, field_name: str) -> Any:
+    """Reads a field of an asset event given as an object or as a mapping."""
+    if isinstance(asset_event, Mapping):
+        return asset_event.get(field_name)
+    return getattr(asset_event, field_name, None)
+
+
 def _event_sort_key(event: Any) -> float:
-    ts = getattr(event, "timestamp", None)
+    ts = _get_asset_event_field(event, "timestamp")
     if isinstance(ts, datetime.datetime):
         return ts.timestamp()
     return float(ts) if isinstance(ts, (int, float)) else 0.0
 
 
-def _extract_asset_event_params(
+def _read_triggering_asset_events(
     context: Mapping[str, Any], dag_run: Any = None
-) -> dict[str, Any]:
+) -> list[tuple[Any, list[Any]]]:
+    """Reads the asset events that started the run from the task context.
+
+    An asset event is one of two kinds:
+
+    - Pushed (internal): created by a task or through the Airflow API. Its
+      `extra` holds parameter values, read by `_extract_asset_event_params`.
+    - Trigger (external): created when a trigger fires, here on a Pub/Sub
+      message, which `_read_triggering_pubsub_messages` reads from `extra`.
+
+    Returns:
+        One `(asset, events)` pair for each asset that has events, for
+        example `[(Asset("op://my-dag/sales_order"), [event_1, event_2])]`.
+        Empty when the run was not started by an asset event.
+    """
     run_type = ""
     try:
         raw_run_type = getattr(dag_run, "run_type", None)
         run_type = str(
             getattr(raw_run_type, "value", raw_run_type) or ""
         ).lower()
+        # A manual or scheduled run has no triggering events.
         if run_type and "asset" not in run_type and "dataset" not in run_type:
-            return {}
+            return []
+        # Airflow 3 calls them asset events, Airflow 2 dataset events.
         raw_events = context.get("triggering_asset_events")
         if not raw_events:
             raw_events = context.get("triggering_dataset_events")
         if not isinstance(raw_events, Mapping):
-            return {}
-        events = list(
-            itertools.chain.from_iterable(
-                group for group in raw_events.values() if group
-            )
-        )
+            return []
+        return [
+            (asset, list(asset_events))
+            for asset, asset_events in raw_events.items()
+            if asset_events
+        ]
     except Exception as err:  # pylint: disable=broad-exception-caught
+        # Airflow can load the events lazily, and that loading can fail. It
+        # is only an error when the run is known to come from an asset event.
         if run_type:
             raise
         logger.warning(
             "Could not read triggering asset/dataset events: %s", err
         )
-        return {}
+        return []
+
+
+def _extract_asset_event_params(
+    context: Mapping[str, Any], dag_run: Any = None
+) -> dict[str, Any]:
+    """Reads the parameter values of pushed (internal) asset events."""
+    events = itertools.chain.from_iterable(
+        asset_events
+        for _, asset_events in _read_triggering_asset_events(context, dag_run)
+    )
     extracted: dict[str, Any] = {}
     for event in sorted(events, key=_event_sort_key):
-        extra = getattr(event, "extra", None)
+        extra = _get_asset_event_field(event, "extra")
         if isinstance(extra, Mapping):
+            # Pushed (internal) event: the values are under "params" or
+            # directly in `extra`. A trigger (external) event, `{"from_trigger":
+            # True, "payload": ...}`, is skipped: it holds a message, which is
+            # only read through `event_trigger.parameters`.
             payload = extra.get("params")
-            extracted.update(payload if isinstance(payload, Mapping) else extra)
+            if isinstance(payload, Mapping):
+                extracted.update(payload)
+            elif not extra.get("from_trigger"):
+                extracted.update(extra)
     return extracted
+
+
+# ---------------------------------------------------------------------------
+# Event trigger parameters: trigger (external) asset events
+#
+# A Pub/Sub trigger starts a run with an asset event whose `extra` is
+# `{"from_trigger": True, "payload": {"status": "success", "message": [...]}}`.
+# Each item of "message" is a pulled message: `{"ack_id": ..., "message":
+# {"data": <base64>, "attributes": {...}, "message_id": ..., ...}}`.
+# `_read_triggering_pubsub_messages` turns it into the `events` namespace that
+# `event_trigger.parameters` expressions read in `_resolve_parameters`.
+# ---------------------------------------------------------------------------
+
+
+def _get_event_name(asset: Any) -> str | None:
+    """Returns the name under which the events of an asset are exposed.
+
+    Event trigger assets are named `op://<dag_id>/<event>`: only `<event>` is
+    kept, as CEL expressions reference `events.<event>`. Any other asset
+    keeps its own name. Returns None when the asset has no name.
+    """
+    if isinstance(asset, str):
+        asset_name = asset
+    else:
+        asset_name = getattr(asset, "name", None)
+    if not isinstance(asset_name, str):
+        return None
+    if asset_name.startswith("op://") and "/" in asset_name[5:]:
+        # "op://my-dag/sales_order" -> "sales_order"
+        asset_name = asset_name.rsplit("/", 1)[-1]
+    return asset_name or None
+
+
+_PUBSUB_MESSAGE_FIELDS = frozenset(
+    {"data", "attributes", "message_id", "publish_time", "ordering_key"}
+)
+
+
+def _decode_base64_text(value: str) -> str | None:
+    """Returns the base64-decoded text of `value`, or None if it is not text.
+
+    Ordinary text can happen to be valid base64. The decoded bytes are
+    therefore only accepted when they form readable text.
+    """
+    try:
+        decoded = base64.b64decode(value, validate=True).decode("utf-8")
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        return None
+    if all(char.isprintable() or char in "\r\n\t" for char in decoded):
+        return decoded
+    return None
+
+
+def _get_trigger_payload(asset_event: Any) -> Mapping[str, Any] | None:
+    """Returns what the trigger emitted for an asset event, if it is readable.
+
+    Asset watchers store it under `extra["payload"]`. An `extra` without that
+    key is read as the payload itself.
+    """
+    extra = _get_asset_event_field(asset_event, "extra")
+    if not isinstance(extra, Mapping):
+        return None
+    payload = extra.get("payload", extra)
+    return payload if isinstance(payload, Mapping) else None
+
+
+def _get_last_pubsub_message(
+    payload: Mapping[str, Any],
+) -> tuple[Mapping[str, Any], bool] | None:
+    """Picks the last Pub/Sub message of a trigger payload.
+
+    Pulled messages are not sorted: the last one of the batch is used, which
+    is not necessarily the most recently published.
+
+    Returns:
+        The message and whether it was wrapped as a `ReceivedMessage`
+        (`{"ack_id": ..., "message": {...}}`), or None when the payload holds
+        no Pub/Sub message.
+    """
+    # The trigger emits the pulled messages as a list under "message".
+    entry: Any = payload.get("message", payload)
+    if isinstance(entry, (list, tuple)):
+        if not entry:
+            return None
+        # Several messages can be pulled at once: the last one is used.
+        entry = entry[-1]
+    if not isinstance(entry, Mapping):
+        return None
+
+    # A pulled message is wrapped: the message itself is one level down.
+    is_received_message = "ack_id" in entry and isinstance(
+        entry.get("message"), Mapping
+    )
+    message = entry["message"] if is_received_message else entry
+    # Anything without a single Pub/Sub field is not a message.
+    if not any(field in message for field in _PUBSUB_MESSAGE_FIELDS):
+        return None
+    return message, is_received_message
+
+
+def _read_message_body(
+    message: Mapping[str, Any], is_received_message: bool
+) -> tuple[str, Any]:
+    """Returns the message body as text and, if it is JSON, its parsed value.
+
+    Base64 is decoded at most once. The body of a `ReceivedMessage` is base64,
+    so it is decoded up front. Any other text body is only decoded as a
+    fallback, when it does not parse as JSON but its decoded form does.
+    The parsed value is None when the body is not JSON.
+    """
+    raw_data = message.get("data", "")
+    is_string = isinstance(raw_data, str)
+
+    # 1. Read the body as text.
+    if isinstance(raw_data, bytes):
+        body_text = raw_data.decode("utf-8", errors="replace")
+    elif is_string:
+        body_text = raw_data
+    else:
+        body_text = "" if raw_data is None else str(raw_data)
+
+    # 2. Undo the base64 encoding of a pulled message.
+    if is_string and is_received_message:
+        decoded_text = _decode_base64_text(body_text)
+        if decoded_text is not None:
+            body_text = decoded_text
+
+    # 3. Parse the body as JSON. A message that already has a `json` field
+    # keeps it.
+    if isinstance(message.get("json"), Mapping):
+        return body_text, dict(message["json"])
+    if not body_text:
+        return body_text, None
+    try:
+        return body_text, json.loads(body_text)
+    except json.JSONDecodeError:
+        pass
+
+    # 4. A message that was not pulled may still be base64. Its decoded body
+    # is used, but only when that one is JSON.
+    if is_string and not is_received_message:
+        decoded_text = _decode_base64_text(body_text)
+        if decoded_text is not None:
+            try:
+                return decoded_text, json.loads(decoded_text)
+            except json.JSONDecodeError:
+                pass
+    return body_text, None
+
+
+def _extract_pubsub_message_fields(asset_event: Any) -> dict[str, Any] | None:
+    """Converts a Pub/Sub trigger asset event into the `events.<name>` fields.
+
+    The fields are `data` (body as text), `json` (parsed body, only when it
+    is JSON), `attributes`, `message_id`, `publish_time` and `ordering_key`,
+    taken from the last pulled message of the event.
+
+    Returns:
+        The fields, or None when the event carries no usable Pub/Sub message.
+
+    Raises:
+        RuntimeError: If the trigger reported a failed pull instead of
+            messages.
+    """
+    payload = _get_trigger_payload(asset_event)
+    if payload is None:
+        return None
+    # A failed pull fails the task. Running with default parameters instead
+    # would hide the problem.
+    if payload.get("status") == "error":
+        error_detail = str(payload.get("message") or "unknown error")[:100]
+        raise RuntimeError(f"Pub/Sub trigger event failed: {error_detail}")
+    last_message = _get_last_pubsub_message(payload)
+    if last_message is None:
+        return None
+    message, is_received_message = last_message
+
+    body_text, body_json = _read_message_body(message, is_received_message)
+    raw_attributes = message.get("attributes")
+    message_fields: dict[str, Any] = {
+        "data": body_text,
+        "attributes": (
+            {str(key): str(value) for key, value in raw_attributes.items()}
+            if isinstance(raw_attributes, Mapping)
+            else {}
+        ),
+        "message_id": str(message.get("message_id") or ""),
+        "publish_time": str(message.get("publish_time") or ""),
+        "ordering_key": str(message.get("ordering_key") or ""),
+    }
+    if body_json is not None:
+        message_fields["json"] = body_json
+    return message_fields
+
+
+def _read_triggering_pubsub_messages(
+    context: Mapping[str, Any], dag_run: Any = None
+) -> dict[str, dict[str, Any]]:
+    """Returns the Pub/Sub message that started the run, keyed by event name.
+
+    `event_trigger.parameters` expressions read this result as `events`. The
+    fields of a message are listed in `_extract_pubsub_message_fields`.
+
+    Returns:
+        `{"<event name>": <message fields>}`. When several asset events
+        started the run, the latest one is used. Empty when no message
+        started the run, for example on a manual run.
+    """
+    messages_by_event: dict[str, dict[str, Any]] = {}
+    for asset, asset_events in _read_triggering_asset_events(context, dag_run):
+        event_name = _get_event_name(asset)
+        if event_name is None:
+            continue
+        # Several events of one asset can start the same run: use the latest.
+        latest_asset_event = sorted(asset_events, key=_event_sort_key)[-1]
+        message_fields = _extract_pubsub_message_fields(latest_asset_event)
+        if message_fields is not None:
+            messages_by_event[event_name] = message_fields
+    return messages_by_event
 
 
 def _resolve_output_task_id(dag: Any, action_name: str) -> str:
@@ -307,12 +589,28 @@ def _coerce_param(name: str, value: Any, param_type: str) -> Any:
 def _resolve_parameters(
     pipeline_model: Any, context: Mapping[str, Any], dag_run: Any
 ) -> dict[str, Any]:
+    """Resolves the value of every pipeline parameter for the running task.
+
+    Values are applied in this order, each one overriding the previous:
+
+    1. The declared default.
+    2. Airflow `params`.
+    3. Parameter values of pushed (internal) asset events.
+    4. The run config (`dag_run.conf`).
+    5. `event_trigger.parameters`, computed from the trigger (external) asset
+       event when a Pub/Sub message started the run.
+    """
     raw_params = getattr(pipeline_model, "parameters", None)
     model_params = raw_params if isinstance(raw_params, Mapping) else {}
+    # Only parameters declared under `parameters` exist. Values for any other
+    # name are ignored.
     if pipeline_model is not None and not model_params:
         return {}
+
+    # 1. Defaults.
     resolved = {name: param.default for name, param in model_params.items()}
 
+    # 2. to 4. Each source overrides the previous one.
     for source in (
         context.get("params"),
         _extract_asset_event_params(context, dag_run),
@@ -333,6 +631,35 @@ def _resolve_parameters(
                     if param_model is not None
                     else val
                 )
+
+    # 5. Values computed from the Pub/Sub message that started the run. They
+    # come last, so the message wins over everything above. The expressions
+    # were copied into the `RuntimePipelineContext` when the DAG was parsed.
+    event_parameter_expressions = getattr(
+        pipeline_model, "eventTriggerParameters", None
+    )
+    if not event_parameter_expressions:
+        return resolved
+    messages_by_event = _read_triggering_pubsub_messages(context, dag_run)
+    if not messages_by_event:
+        # No message, for example on a manual run: keep the values found so
+        # far.
+        return resolved
+    # Expressions only read the messages, as `events`. The activation is built
+    # once: converting the messages to CEL values is the expensive part and is
+    # the same for every parameter.
+    activation = cel_evaluator.build_event_cel_activation(messages_by_event)
+    for parameter_name, expression in event_parameter_expressions.items():
+        # Validation requires every event trigger parameter to be declared.
+        # An undeclared one is ignored, like in the sources above.
+        declared_parameter = model_params.get(parameter_name)
+        if declared_parameter is None:
+            continue
+        value = cel_evaluator.evaluate_with_activation(expression, activation)
+        # The value must match the declared type of the parameter.
+        resolved[parameter_name] = _coerce_param(
+            parameter_name, value, declared_parameter.type
+        )
     return resolved
 
 

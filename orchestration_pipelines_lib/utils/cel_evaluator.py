@@ -182,6 +182,17 @@ def build_cel_activation(eval_ctx: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def build_event_cel_activation(events: Mapping[str, Any]) -> dict[str, Any]:
+    """Builds the `celpy` activation of `event_trigger.parameters`.
+
+    It only holds `events`: those expressions cannot read `parameters`, `run`
+    or `outputs`, and no other expression can read `events`.
+    """
+    import celpy
+
+    return {"events": celpy.json_to_cel(harvester.normalize_json_value(events))}
+
+
 def evaluate_with_activation(
     raw_expr: str, activation: Mapping[str, Any]
 ) -> Any:

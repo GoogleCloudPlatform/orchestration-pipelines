@@ -16,24 +16,29 @@
 
 from __future__ import annotations
 
+import base64
 import copy
 import dataclasses
 import datetime
 import enum
 import json
 import types
-from typing import Any
+from typing import Any, NamedTuple
 
 import pytest
 import yaml
 from google.auth import credentials as auth_credentials
 from google.cloud import dataproc_v1, storage
 
+from orchestration_pipelines_lib import api
 from orchestration_pipelines_lib.internal_models import (
     actions as internal_actions,
 )
 from orchestration_pipelines_lib.internal_models import (
     pipeline as internal_pipeline,
+)
+from orchestration_pipelines_lib.internal_models import (
+    triggers as internal_triggers,
 )
 from orchestration_pipelines_lib.internal_models.converters import (
     v1_model_converter,
@@ -58,6 +63,7 @@ from orchestration_pipelines_models.pipeline_v1_model import (
 from orchestration_pipelines_models.pipeline_v1_model.protos import (
     orchestration_pipeline_pb2,
 )
+from tests.conftest import IS_AIRFLOW_2
 
 
 def _make_ctx(
@@ -1443,3 +1449,596 @@ def test_consumes_gcp_defaults_dbt_knowledge_catalog_branches(
         ),
     )
     assert runtime_resolver._consumes_gcp_defaults(action) is expected
+
+
+_EVENT_NAME = "sales_order_received"
+_EVENT_ASSET_URI = f"op://event-driven-sales-pipeline/{_EVENT_NAME}"
+_REGION_EXPRESSION = "${ events.sales_order_received.attributes.region }"
+_ORDER_ID_EXPRESSION = "${ events.sales_order_received.json.order_id }"
+
+
+class _AssetKey(NamedTuple):
+    """Hashable stand-in for the keys of `triggering_asset_events`."""
+
+    name: str
+    uri: str
+
+
+def _make_event_pipeline_model(
+    event_parameters: dict[str, str],
+    declared_parameters: dict[str, internal_pipeline.ParameterModel]
+    | None = None,
+) -> internal_pipeline.PipelineModel:
+    """Builds a pipeline model with a single Pub/Sub event trigger."""
+    return internal_pipeline.PipelineModel(
+        defaults=internal_pipeline.DefaultsModel(
+            cloudDefault=internal_pipeline.CloudDefaultsModel(
+                project="my-gcp-project", region="us-central1"
+            )
+        ),
+        metadata=internal_pipeline.MetaDataModel(
+            pipelineId="event-driven-sales-pipeline",
+            description="Test event pipeline",
+            owner="owner",
+        ),
+        runner=internal_pipeline.RunnerType.AIRFLOW,
+        parameters=declared_parameters or {},
+        triggers=[
+            internal_triggers.EventTriggerModel(
+                type="event_trigger",
+                events=[
+                    internal_triggers.EventModel(
+                        name=_EVENT_NAME,
+                        source=internal_triggers.PubSubTriggerModel(
+                            subscription="sales-orders-sub",
+                            project_id="my-gcp-project",
+                        ),
+                    )
+                ],
+                parameters=event_parameters,
+            )
+        ],
+        actions=[],
+    )
+
+
+def _string_parameter(default: str) -> internal_pipeline.ParameterModel:
+    """Builds a declared string pipeline parameter."""
+    return internal_pipeline.ParameterModel(type="string", default=default)
+
+
+def _number_parameter(default: float) -> internal_pipeline.ParameterModel:
+    """Builds a declared number pipeline parameter."""
+    return internal_pipeline.ParameterModel(type="number", default=default)
+
+
+def _received_message(data: bytes, **message_fields: Any) -> dict[str, Any]:
+    """Builds a `ReceivedMessage.to_dict()` entry with base64-encoded data."""
+    return {
+        "ack_id": "ack-1",
+        "message": {
+            "data": base64.b64encode(data).decode("ascii"),
+            **message_fields,
+        },
+    }
+
+
+def _region_message(region: str) -> dict[str, Any]:
+    """Builds a received message carrying only a `region` attribute."""
+    return _received_message(b"{}", attributes={"region": region})
+
+
+def _watcher_event(payload: Any, timestamp: Any = 100) -> types.SimpleNamespace:
+    """Builds an asset event shaped like Airflow's asset watcher output."""
+    return types.SimpleNamespace(
+        timestamp=timestamp, extra={"from_trigger": True, "payload": payload}
+    )
+
+
+def _success_event(
+    *messages: dict[str, Any], timestamp: Any = 100
+) -> types.SimpleNamespace:
+    """Builds a watcher event carrying successfully pulled messages."""
+    return _watcher_event(
+        {"status": "success", "message": list(messages)}, timestamp
+    )
+
+
+def _event_ctx(*asset_events: Any, **overrides: Any) -> dict[str, Any]:
+    """Builds a task context triggered by the given asset events."""
+    asset_key = _AssetKey(name=_EVENT_ASSET_URI, uri=_EVENT_ASSET_URI)
+    return {
+        "run_id": "asset_triggered_run",
+        "logical_date": datetime.datetime(2026, 10, 1, tzinfo=datetime.UTC),
+        "params": {},
+        "triggering_asset_events": {asset_key: list(asset_events)},
+        **overrides,
+    }
+
+
+def _resolve_event_parameters(
+    pipeline_model: Any, ctx: dict[str, Any]
+) -> dict[str, Any]:
+    """Resolves the `parameters` CEL namespace for a task context."""
+    # A task holds the `RuntimePipelineContext` of its pipeline.
+    runtime_context = runtime_resolver.build_runtime_pipeline_context(
+        pipeline_model
+    )
+    return runtime_resolver.build_cel_eval_context(
+        None, ctx, pipeline_model=runtime_context
+    )["parameters"]
+
+
+def test_event_trigger_pubsub_parameters_runtime_resolution():
+    """Tests Pub/Sub triggering events resolve `eventTrigger.parameters`."""
+    pipeline_model = _make_event_pipeline_model(
+        {
+            "region": _REGION_EXPRESSION,
+            "order_id": _ORDER_ID_EXPRESSION,
+            "msg_id": "${ events.sales_order_received.message_id }",
+            "pub_time": "${ events.sales_order_received.publish_time }",
+            "ord_key": "${ events.sales_order_received.ordering_key }",
+            "raw_data": "${ events.sales_order_received.data }",
+        },
+        {
+            "region": _string_parameter("default-region"),
+            "order_id": _number_parameter(0),
+            "msg_id": _string_parameter(""),
+            "pub_time": _string_parameter(""),
+            "ord_key": _string_parameter(""),
+            "raw_data": _string_parameter(""),
+        },
+    )
+    older_message = _received_message(
+        b'{"order_id": 100}',
+        attributes={"region": "us-west1"},
+        message_id="m-100",
+        publish_time="2026-10-01T00:00:00Z",
+        ordering_key="ord-1",
+    )
+    newer_message = _received_message(
+        b'{"order_id": 205}',
+        attributes={"region": "eu-west1"},
+        message_id="m-205",
+        publish_time="2026-10-01T01:00:00Z",
+        ordering_key="ord-2",
+    )
+    ctx = _event_ctx(
+        _success_event(older_message, newer_message),
+        params={"region": "default-region"},
+    )
+
+    parameters = _resolve_event_parameters(pipeline_model, ctx)
+
+    assert parameters == {
+        "region": "eu-west1",
+        "order_id": 205,
+        "msg_id": "m-205",
+        "pub_time": "2026-10-01T01:00:00Z",
+        "ord_key": "ord-2",
+        "raw_data": '{"order_id": 205}',
+    }
+
+
+@pytest.mark.parametrize(
+    ("ctx_overrides", "expected_parameters"),
+    [
+        pytest.param(
+            {
+                "params": {"region": "default-region"},
+                "dag_run": types.SimpleNamespace(
+                    conf={"region": "asia-east1", "order_id": 999}
+                ),
+            },
+            {"region": "asia-east1", "order_id": 999},
+            id="with_conf",
+        ),
+        pytest.param(
+            {},
+            {"region": "default-region", "order_id": 0},
+            id="without_conf",
+        ),
+    ],
+)
+def test_event_trigger_parameters_on_manual_run(
+    ctx_overrides, expected_parameters
+):
+    """Tests manual runs use `dag_run.conf`, then the declared defaults."""
+    pipeline_model = _make_event_pipeline_model(
+        {"region": _REGION_EXPRESSION, "order_id": _ORDER_ID_EXPRESSION},
+        {
+            "region": _string_parameter("default-region"),
+            "order_id": _number_parameter(0),
+        },
+    )
+    ctx = _event_ctx(run_id="manual_run", **ctx_overrides)
+
+    parameters = _resolve_event_parameters(pipeline_model, ctx)
+
+    assert parameters == expected_parameters
+
+
+def test_undeclared_event_trigger_parameter_is_ignored():
+    """Tests an event parameter missing from `parameters` is not resolved."""
+    pipeline_model = _make_event_pipeline_model(
+        {"region": _REGION_EXPRESSION, "order_id": _ORDER_ID_EXPRESSION},
+        {"region": _string_parameter("default-region")},
+    )
+    ctx = _event_ctx(_success_event(_region_message("eu-west1")))
+
+    parameters = _resolve_event_parameters(pipeline_model, ctx)
+
+    assert parameters == {"region": "eu-west1"}
+
+
+def test_event_trigger_parameter_type_mismatch_raises_type_error():
+    """Tests an event value violating the declared type fails the task."""
+    pipeline_model = _make_event_pipeline_model(
+        {"order_count": "${ events.sales_order_received.attributes.count }"},
+        {"order_count": _number_parameter(0)},
+    )
+    ctx = _event_ctx(
+        _success_event(_received_message(b"{}", attributes={"count": "12"}))
+    )
+
+    with pytest.raises(
+        TypeError, match=r"Parameter 'order_count' expected number, got "
+    ):
+        _resolve_event_parameters(pipeline_model, ctx)
+
+
+def test_event_trigger_parameters_are_evaluated_against_events_only():
+    """Tests `run.*` is not available to `event_trigger.parameters`."""
+    import celpy
+
+    pipeline_model = _make_event_pipeline_model(
+        {"run_id": "${ run.id }"}, {"run_id": _string_parameter("")}
+    )
+    ctx = _event_ctx(_success_event(_region_message("eu-west1")))
+
+    with pytest.raises(celpy.CELEvalError):
+        _resolve_event_parameters(pipeline_model, ctx)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected_data", "expected_json"),
+    [
+        pytest.param(
+            _received_message(b"hello world"),
+            "hello world",
+            None,
+            id="received_plain_text",
+        ),
+        pytest.param(
+            _received_message(b"MTAw"),
+            "MTAw",
+            None,
+            id="received_base64_shaped_text_is_decoded_once",
+        ),
+        pytest.param(
+            _received_message(b'{"order_id": 7}'),
+            '{"order_id": 7}',
+            {"order_id": 7},
+            id="received_json",
+        ),
+        pytest.param(
+            {"data": b'{"order_id": 7}'},
+            '{"order_id": 7}',
+            {"order_id": 7},
+            id="raw_bytes_json",
+        ),
+        pytest.param(
+            {"data": b"MTAw"},
+            "MTAw",
+            None,
+            id="raw_bytes_base64_shaped_text",
+        ),
+        pytest.param(
+            {"data": base64.b64encode(b'{"order_id": 7}').decode("ascii")},
+            '{"order_id": 7}',
+            {"order_id": 7},
+            id="plain_base64_json",
+        ),
+        pytest.param(
+            {"data": "hello world"},
+            "hello world",
+            None,
+            id="plain_text",
+        ),
+    ],
+)
+def test_extract_pubsub_message_fields_decodes_data_at_most_once(
+    message, expected_data, expected_json
+):
+    """Tests message data is base64-decoded at most once."""
+    event = _success_event(message)
+
+    message_fields = runtime_resolver._extract_pubsub_message_fields(event)
+
+    assert message_fields["data"] == expected_data
+    assert message_fields.get("json") == expected_json
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        pytest.param(_success_event(), id="empty_message_list"),
+        pytest.param(
+            _watcher_event("not-a-mapping"), id="payload_not_a_mapping"
+        ),
+        pytest.param(
+            _watcher_event({"status": "success", "message": "text"}),
+            id="message_not_a_mapping",
+        ),
+        pytest.param(
+            _success_event({"unrelated": "value"}),
+            id="message_without_pubsub_fields",
+        ),
+        pytest.param(
+            types.SimpleNamespace(timestamp=100, extra=None),
+            id="event_without_extra",
+        ),
+    ],
+)
+def test_malformed_pubsub_event_keeps_parameter_defaults(event):
+    """Tests unusable event payloads leave event parameters at defaults."""
+    pipeline_model = _make_event_pipeline_model(
+        {"region": _REGION_EXPRESSION},
+        {"region": _string_parameter("default-region")},
+    )
+
+    parameters = _resolve_event_parameters(pipeline_model, _event_ctx(event))
+
+    assert parameters == {"region": "default-region"}
+
+
+def test_pubsub_error_event_fails_instead_of_using_defaults():
+    """Tests a failed pull reported by the trigger fails the task."""
+    pipeline_model = _make_event_pipeline_model(
+        {"region": _REGION_EXPRESSION},
+        {"region": _string_parameter("default-region")},
+    )
+    error_event = _watcher_event(
+        {"status": "error", "message": "403 " + "x" * 500}
+    )
+
+    with pytest.raises(
+        RuntimeError, match=r"^Pub/Sub trigger event failed: 403 x{96}$"
+    ):
+        _resolve_event_parameters(pipeline_model, _event_ctx(error_event))
+
+
+def test_watcher_envelope_does_not_leak_into_declared_parameters():
+    """Tests the envelope is only read through `event_trigger.parameters`."""
+    pipeline_model = _make_event_pipeline_model(
+        {"region": _REGION_EXPRESSION},
+        {
+            "region": _string_parameter("default-region"),
+            "payload": _string_parameter("default-payload"),
+            "from_trigger": internal_pipeline.ParameterModel(
+                type="boolean", default=False
+            ),
+        },
+    )
+    ctx = _event_ctx(_success_event(_region_message("eu-west1")))
+
+    parameters = _resolve_event_parameters(pipeline_model, ctx)
+
+    assert parameters == {
+        "region": "eu-west1",
+        "payload": "default-payload",
+        "from_trigger": False,
+    }
+
+
+@pytest.mark.parametrize("make_event", [types.SimpleNamespace, dict])
+def test_pushed_params_named_like_the_watcher_envelope_are_kept(make_event):
+    """Tests pushed `params` named `from_trigger` or `payload` still apply."""
+    pipeline_model = _make_event_pipeline_model(
+        {},
+        {
+            "payload": _string_parameter("default-payload"),
+            "from_trigger": internal_pipeline.ParameterModel(
+                type="boolean", default=False
+            ),
+        },
+    )
+    pushed_event = make_event(
+        timestamp=100,
+        extra={"params": {"from_trigger": True, "payload": "user-val"}},
+    )
+    ctx = _event_ctx(pushed_event)
+
+    parameters = _resolve_event_parameters(pipeline_model, ctx)
+
+    assert parameters == {"payload": "user-val", "from_trigger": True}
+
+
+@pytest.mark.parametrize(
+    ("run_type", "expected_region"),
+    [
+        ("manual", "default-region"),
+        ("scheduled", "default-region"),
+        ("asset_triggered", "eu-west1"),
+    ],
+)
+def test_event_trigger_parameters_follow_dag_run_type(
+    run_type, expected_region
+):
+    """Tests triggering events are only read for asset-triggered runs."""
+    pipeline_model = _make_event_pipeline_model(
+        {"region": _REGION_EXPRESSION},
+        {"region": _string_parameter("default-region")},
+    )
+    ctx = _event_ctx(
+        _success_event(_region_message("eu-west1")),
+        dag_run=types.SimpleNamespace(run_type=run_type, conf=None),
+    )
+
+    parameters = _resolve_event_parameters(pipeline_model, ctx)
+
+    assert parameters == {"region": expected_region}
+
+
+def _object_event(region: str, hour: int) -> types.SimpleNamespace:
+    """Builds an object asset event with a `datetime` timestamp."""
+    return _success_event(
+        _region_message(region),
+        timestamp=datetime.datetime(2026, 10, 1, hour, tzinfo=datetime.UTC),
+    )
+
+
+def _mapping_event(region: str, hour: int) -> dict[str, Any]:
+    """Builds a mapping asset event with a numeric timestamp."""
+    return {
+        "timestamp": hour,
+        "extra": {
+            "from_trigger": True,
+            "payload": {
+                "status": "success",
+                "message": [_region_message(region)],
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize("make_event", [_object_event, _mapping_event])
+def test_event_trigger_parameters_use_latest_asset_event(make_event):
+    """Tests the most recent asset event wins regardless of list order."""
+    pipeline_model = _make_event_pipeline_model(
+        {"region": _REGION_EXPRESSION},
+        {"region": _string_parameter("default-region")},
+    )
+    ctx = _event_ctx(make_event("eu-west1", 9), make_event("us-west1", 3))
+
+    parameters = _resolve_event_parameters(pipeline_model, ctx)
+
+    assert parameters == {"region": "eu-west1"}
+
+
+def test_triggering_pubsub_messages_are_keyed_by_event_name_only():
+    """Tests an `op://<dag_id>/<event>` asset is exposed as `<event>` only."""
+    ctx = _event_ctx(_success_event(_region_message("eu-west1")))
+
+    messages_by_event = runtime_resolver._read_triggering_pubsub_messages(ctx)
+
+    assert list(messages_by_event) == [_EVENT_NAME]
+
+
+def test_event_trigger_parameters_resolve_from_runtime_pipeline_context():
+    """Tests the action-free runtime context keeps and resolves expressions."""
+    event_parameters = {"region": _REGION_EXPRESSION}
+    runtime_context = runtime_resolver.build_runtime_pipeline_context(
+        _make_event_pipeline_model(
+            event_parameters, {"region": _string_parameter("default-region")}
+        )
+    )
+    ctx = _event_ctx(_success_event(_region_message("eu-west1")))
+
+    parameters = _resolve_event_parameters(runtime_context, ctx)
+
+    assert runtime_context.eventTriggerParameters == event_parameters
+    assert parameters == {"region": "eu-west1"}
+
+
+_EVENT_PIPELINE_YAML = """
+modelVersion: "1.0"
+pipelineId: event-driven-sales-pipeline
+runner: airflow
+owner: data-eng
+defaults: {projectId: my-gcp-project, location: us-central1}
+parameters:
+  region: {type: string, default: us_central1}
+  order_id: {type: number, default: 0}
+triggers:
+  - eventTrigger:
+      events:
+        - name: sales_order_received
+          source:
+            pubsub: {subscription: sales-orders-sub, pokeInterval: 15s}
+      parameters:
+        region: "${ events.sales_order_received.attributes.region }"
+        order_id: "${ events.sales_order_received.json.order_id }"
+actions:
+  - sql:
+      name: aggregate_regional_sales
+      engine:
+        bigquery:
+          location: us-central1
+          destinationTable: >-
+            ${'my-gcp-project.analytics.sales_' + parameters.region + '_'
+            + string(parameters.order_id)}
+      query: {inline: "CALL analytics.aggregate_region(@region, @order_id)"}
+      params:
+        region: "${ parameters.region }"
+        order_id: "${ string(parameters.order_id) }"
+"""
+
+
+def _write_event_pipeline(directory: Any, monkeypatch: Any) -> None:
+    """Writes the event trigger pipeline where `api` loads it from."""
+    directory.mkdir(parents=True, exist_ok=True)
+    pipeline_file = directory / "event-driven-sales-pipeline.yml"
+    pipeline_file.write_text(_EVENT_PIPELINE_YAML, encoding="utf-8")
+    monkeypatch.setattr(
+        file_manager.FileManager, "get_blob_reference", lambda _, path: path
+    )
+
+
+@pytest.mark.skipif(IS_AIRFLOW_2, reason="Event triggers require Airflow 3")
+def test_end_to_end_event_trigger_pipeline_resolves_event_parameters(
+    tmp_path, monkeypatch
+):
+    """Tests event parameters reach the task configuration at pre_execute."""
+    _write_event_pipeline(tmp_path, monkeypatch)
+    dags: dict[str, Any] = {}
+    api.generate("event-driven-sales-pipeline.yml", dags, str(tmp_path))
+    dag = dags["event-driven-sales-pipeline"]
+    task = dag.task_dict["aggregate_regional_sales"]
+    message = _received_message(
+        b'{"order_id": 42}',
+        attributes={"region": "us_east1"},
+        message_id="msg-42",
+        publish_time="2026-10-01T12:00:00Z",
+        ordering_key="",
+    )
+    ctx = _event_ctx(
+        _success_event(message),
+        ti=types.SimpleNamespace(xcom_pull=lambda **_kwargs: None),
+    )
+
+    task.pre_execute(ctx)
+
+    assert dag.catchup is False
+    assert dag.schedule.uri == _EVENT_ASSET_URI
+    query = task.configuration["query"]
+    assert query["destinationTable"] == {
+        "projectId": "my-gcp-project",
+        "datasetId": "analytics",
+        "tableId": "sales_us_east1_42",
+    }
+    assert {
+        param["name"]: param["parameterValue"]["value"]
+        for param in query["queryParameters"]
+    } == {"region": "us_east1", "order_id": "42"}
+
+
+@pytest.mark.skipif(IS_AIRFLOW_2, reason="Event triggers require Airflow 3")
+def test_worker_path_dag_resolves_event_parameters(tmp_path, monkeypatch):
+    """Tests a DAG parsed on a worker has no schedule but reads the event."""
+    pipeline_id = "event-driven-sales-pipeline"
+    dag_id = f"bundle__v__v1__{pipeline_id}"
+    _write_event_pipeline(tmp_path / "bundle" / "versions" / "v1", monkeypatch)
+    monkeypatch.setenv("AIRFLOW_CTX_DAG_ID", dag_id)
+    message = _received_message(
+        b'{"order_id": 42}', attributes={"region": "us_east1"}
+    )
+    ctx = _event_ctx(_success_event(message))
+    dags: dict[str, Any] = {}
+
+    api.generate_dags(str(tmp_path), "bundle", pipeline_id, dags)
+
+    task = dags[dag_id].task_dict["aggregate_regional_sales"]
+    parameters = _resolve_event_parameters(task._op_pipeline_model, ctx)
+    assert dags[dag_id].schedule is None
+    assert parameters == {"region": "us_east1", "order_id": 42}
