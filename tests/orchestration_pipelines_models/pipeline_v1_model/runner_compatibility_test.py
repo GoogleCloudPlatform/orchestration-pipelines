@@ -2481,3 +2481,57 @@ def test_dynamic_bindings_incompatible_repeated_field_stops_without_cascading(
             supported_runners=("airflow",),
         )
     ]
+
+
+@pytest.mark.parametrize(
+    ("runtime_version", "expected_compatible"),
+    [
+        (None, True),
+        ("2.11.1-build.23", False),
+        ("3.0.0rc1", False),
+        ("3.0", True),
+        ("3.0.6+composer", True),
+        ("3.1.7+composer", True),
+        ("3.3.1+composer", True),
+    ],
+)
+def test_event_trigger_requires_airflow_3_0(
+    runtime_version: str | None,
+    expected_compatible: bool,
+) -> None:
+    """Verifies event triggers require Airflow >= 3.0."""
+    pipeline = orchestration_pipeline_pb2.OrchestrationPipeline(
+        triggers=[
+            orchestration_pipeline_pb2.Trigger(
+                event_trigger=orchestration_pipeline_pb2.EventTrigger(
+                    events=[
+                        orchestration_pipeline_pb2.Event(
+                            name="sales_order_received",
+                            source=orchestration_pipeline_pb2.EventSource(
+                                pubsub=orchestration_pipeline_pb2.PubSubTrigger(
+                                    subscription="sales-orders-sub"
+                                )
+                            ),
+                        )
+                    ]
+                )
+            )
+        ],
+    )
+
+    issues = RunnerCompatibilityValidator.validate(
+        pipeline, runner="airflow", runtime_version=runtime_version
+    )
+
+    if expected_compatible:
+        assert issues == []
+    else:
+        assert issues == [
+            CompatibilityIssue(
+                field_path="triggers[0].event_trigger",
+                runner="airflow",
+                runtime_version=runtime_version,
+                required_min_version="3.0",
+                supported_runners=("airflow",),
+            )
+        ]

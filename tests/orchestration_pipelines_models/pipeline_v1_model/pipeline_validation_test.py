@@ -53,6 +53,9 @@ from orchestration_pipelines_models.pipeline_v1_model.protos.orchestration_pipel
     DbtKnowledgeCatalogConfig,
     DbtLineageConfig,
     Defaults,
+    Event,
+    EventSource,
+    EventTrigger,
     ExecutionConfig,
     ExponentialBackoffStrategy,
     FixedDelayStrategy,
@@ -62,6 +65,7 @@ from orchestration_pipelines_models.pipeline_v1_model.protos.orchestration_pipel
     PipelineAction,
     PipelineFramework,
     PipelineRunner,
+    PubSubTrigger,
     PysparkAction,
     PythonAction,
     PythonEngine,
@@ -1376,6 +1380,48 @@ def base_pipeline():
             ),
         ],
     )
+
+
+def _make_pubsub_event_trigger(**pubsub_kwargs) -> Trigger:
+    """Builds an event trigger with a single Pub/Sub event."""
+    return Trigger(
+        event_trigger=EventTrigger(
+            events=[
+                Event(
+                    name="sales_order",
+                    source=EventSource(
+                        pubsub=PubSubTrigger(
+                            subscription="sales-orders-sub", **pubsub_kwargs
+                        )
+                    ),
+                )
+            ]
+        )
+    )
+
+
+@pytest.mark.parametrize("pubsub_kwargs", [{}, {"max_messages": 0}])
+def test_pubsub_max_messages_unset_or_zero_is_valid(
+    base_pipeline, pubsub_kwargs
+):
+    """Tests that an omitted or zero `max_messages` passes validation."""
+    base_pipeline.triggers.append(_make_pubsub_event_trigger(**pubsub_kwargs))
+
+    PipelineValidator.validate(base_pipeline)
+
+
+def test_pubsub_max_messages_negative_fails(base_pipeline):
+    """Tests that a negative `max_messages` is rejected."""
+    base_pipeline.triggers.append(_make_pubsub_event_trigger(max_messages=-1))
+
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"Error for field 'triggers\[0\]\.event_trigger\.events\[0\]"
+            r"\.source\.pubsub\.max_messages': value -1 must be at least 0"
+        ),
+    ):
+        PipelineValidator.validate(base_pipeline)
 
 
 @pytest.mark.parametrize(

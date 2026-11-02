@@ -226,10 +226,52 @@ message ScheduleTrigger {
   string timezone = 5 [(pipeline_models.validation.is_iana_timezone) = true]; // Defaults to "UTC" if not provided.
 }
 
+message PubSubTrigger {
+  // Pub/Sub subscription ID (not the full projects/.../subscriptions/... path).
+  string subscription = 1 [(pipeline_models.validation.is_required) = true];
+  // GCP project ID containing the subscription. Defaults to defaults.project_id.
+  string project_id = 2;
+  // Messages pulled per poll. Defaults to 1 when unset or 0.
+  int32 max_messages = 3 [(pipeline_models.validation.min_value) = 0];
+  // Polling interval (ISO 8601 duration, e.g. "10s"). Defaults to "10s".
+  string poke_interval = 4 [(pipeline_models.validation.is_iso8601_duration) = true];
+  repeated string impersonation_chain = 5;
+}
+
+message EventSource {
+  oneof source {
+    PubSubTrigger pubsub = 1;
+  }
+}
+
+message Event {
+  string name = 1 [
+    (pipeline_models.validation.is_required) = true,
+    (pipeline_models.validation.regex) = "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$"
+  ];
+  EventSource source = 2 [(pipeline_models.validation.is_required) = true];
+}
+
+message EventTrigger {
+  // Currently limited to a single event.
+  repeated Event events = 1 [(pipeline_models.validation.min_items) = 1];
+  // Sets pipeline parameters from the triggering event. Maps the name of a
+  // parameter declared in the top-level `parameters` to a full-string
+  // "${ <CEL expression> }" evaluated against the event data
+  // (`events.<name>`). For runs started by the event, the result overrides
+  // the value of that parameter.
+  map<string, string> parameters = 2 [
+    (pipeline_models.validation.map_key_regex) = "^[a-zA-Z_][a-zA-Z0-9_]{0,63}$"
+  ];
+}
+
 message Trigger {
   oneof trigger {
     ScheduleTrigger schedule = 1 [
       (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
+    ];
+    EventTrigger event_trigger = 2 [
+      (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "3.0" }
     ];
   }
 }
