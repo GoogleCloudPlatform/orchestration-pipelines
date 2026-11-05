@@ -14,6 +14,7 @@
 #
 """Centralized utility for resolving retry policies into Airflow arguments."""
 
+import math
 import random
 from collections.abc import Callable
 from datetime import timedelta
@@ -24,8 +25,86 @@ from orchestration_pipelines_lib.utils.duration_utils import (
     duration_to_timedelta,
 )
 
-CUSTOM_RETRY_POLICY_KEY = "_op_custom_retry_policy"
+DEFAULT_BACKOFF_MULTIPLIER = 2.0
+DEFAULT_RANDOMIZE_JITTER = False
 DEFAULT_MAX_RETRY_DELAY_SECONDS = 86400.0  # 24 hours
+
+try:
+    from airflow.sdk.definitions.retry_policy import (
+        RetryDecision,  # noqa: F401
+        RetryPolicy,  # noqa: F401
+    )
+
+    AIRFLOW_3_RETRY_SUPPORTED = True
+except ImportError:
+    AIRFLOW_3_RETRY_SUPPORTED = False
+
+CUSTOM_RETRY_POLICY_KEY = "_op_custom_retry_policy"
+
+
+def calculate_exponential_backoff_delay(
+    initial_delay: str | None,
+    multiplier: float | int | None = DEFAULT_BACKOFF_MULTIPLIER,
+    max_delay: str | None = None,
+    randomize_jitter: bool = DEFAULT_RANDOMIZE_JITTER,
+    try_number: int = 1,
+) -> timedelta:
+    """Calculates exponential backoff delay with jitter and cap.
+
+    Args:
+        initial_delay: ISO-8601 or shorthand duration string for initial delay.
+        multiplier: Multiplier factor for each subsequent attempt.
+        max_delay: Maximum delay cap as a duration string.
+        randomize_jitter: Whether to apply +/- 10% to 30% randomized jitter.
+        try_number: 1-based attempt number.
+
+    Returns:
+        Calculated retry delay as a timedelta object.
+    """
+    if not isinstance(initial_delay, str) or not initial_delay:
+        return timedelta(seconds=0)
+
+    base_sec = duration_to_timedelta(initial_delay).total_seconds()
+    if base_sec <= 0:
+        return timedelta(seconds=0)
+
+    if (
+        isinstance(multiplier, bool)
+        or not isinstance(multiplier, (int, float))
+        or not math.isfinite(multiplier)
+        or multiplier <= 0
+    ):
+        multiplier = DEFAULT_BACKOFF_MULTIPLIER
+
+    attempt = max(1, try_number)
+    try:
+        delay_sec = base_sec * (float(multiplier) ** (attempt - 1))
+    except OverflowError:
+        delay_sec = float("inf")
+
+    if isinstance(max_delay, str) and max_delay:
+        max_sec = duration_to_timedelta(max_delay).total_seconds()
+    else:
+        max_sec = DEFAULT_MAX_RETRY_DELAY_SECONDS
+
+    delay_sec = min(delay_sec, max_sec)
+
+    if randomize_jitter:
+        # 10% to 30% of the calculated delay
+        jitter_factor = random.uniform(0.10, 0.30)
+        jitter_amount = delay_sec * jitter_factor
+
+        # Apply +/- randomly
+        sign = random.choice([-1, 1])
+        delay_sec += sign * jitter_amount
+
+        # Safety guardrails:
+        # 1. Never drop below initial_delay (prevent negative or near-zero values)
+        # 2. Never exceed max_sec (either defined or fallback)
+        delay_sec = max(base_sec, delay_sec)
+        delay_sec = min(delay_sec, max_sec)
+
+    return timedelta(seconds=max(0.0, delay_sec))
 
 
 class RetryResolver:
@@ -53,42 +132,17 @@ class RetryResolver:
 
         exp_backoff = getattr(retry_policy, "exponentialBackoff", None)
         if exp_backoff:
-            initial_delay = getattr(exp_backoff, "initialDelay", None)
-            if isinstance(initial_delay, str) and initial_delay:
-                base_sec = duration_to_timedelta(initial_delay).total_seconds()
-                mult = getattr(exp_backoff, "multiplier", 2.0)
-                if not isinstance(mult, int | float) or mult <= 0:
-                    mult = 2.0
-
-                attempt = max(1, try_number)
-                try:
-                    delay_sec = base_sec * (mult ** (attempt - 1))
-                except OverflowError:
-                    delay_sec = DEFAULT_MAX_RETRY_DELAY_SECONDS
-
-                max_delay = getattr(exp_backoff, "maxDelay", None)
-                if isinstance(max_delay, str) and max_delay:
-                    max_sec = duration_to_timedelta(max_delay).total_seconds()
-                else:
-                    max_sec = DEFAULT_MAX_RETRY_DELAY_SECONDS
-                delay_sec = min(delay_sec, max_sec)
-
-                if getattr(exp_backoff, "randomizeJitter", False):
-                    # 10% to 30% of the calculated delay
-                    jitter_factor = random.uniform(0.10, 0.30)
-                    jitter_amount = delay_sec * jitter_factor
-
-                    # Apply +/- randomly
-                    sign = random.choice([-1, 1])
-                    delay_sec += sign * jitter_amount
-
-                    # Safety guardrails:
-                    # 1. Never drop below initial_delay (prevent negative or near-zero values)
-                    # 2. Never exceed max_sec (either defined or fallback)
-                    delay_sec = max(base_sec, delay_sec)
-                    delay_sec = min(delay_sec, max_sec)
-
-                return timedelta(seconds=max(0.0, delay_sec))
+            return calculate_exponential_backoff_delay(
+                initial_delay=getattr(exp_backoff, "initialDelay", None),
+                multiplier=getattr(
+                    exp_backoff, "multiplier", DEFAULT_BACKOFF_MULTIPLIER
+                ),
+                max_delay=getattr(exp_backoff, "maxDelay", None),
+                randomize_jitter=getattr(
+                    exp_backoff, "randomizeJitter", DEFAULT_RANDOMIZE_JITTER
+                ),
+                try_number=try_number,
+            )
 
         return timedelta(seconds=0)
 
@@ -153,13 +207,31 @@ class RetryResolver:
             initial_delay = getattr(exp_backoff, "initialDelay", None)
             if isinstance(initial_delay, str) and initial_delay:
                 kwargs["retry_delay"] = duration_to_timedelta(initial_delay)
-                kwargs["retry_exponential_backoff"] = True
 
-            max_delay = getattr(exp_backoff, "maxDelay", None)
-            if isinstance(max_delay, str) and max_delay:
-                kwargs["max_retry_delay"] = duration_to_timedelta(max_delay)
+                max_delay = getattr(exp_backoff, "maxDelay", None)
+                if isinstance(max_delay, str) and max_delay:
+                    kwargs["max_retry_delay"] = duration_to_timedelta(max_delay)
+
+                if AIRFLOW_3_RETRY_SUPPORTED:
+                    from ..airflow_3.backoff_retry_policy import (
+                        BackoffRetryPolicy,
+                    )
+
+                    multi = getattr(
+                        exp_backoff, "multiplier", DEFAULT_BACKOFF_MULTIPLIER
+                    )
+                    jitter = getattr(
+                        exp_backoff, "randomizeJitter", DEFAULT_RANDOMIZE_JITTER
+                    )
+                    kwargs["retry_policy"] = BackoffRetryPolicy(
+                        initial_delay, multi, max_delay, jitter
+                    )
+                else:
+                    kwargs["retry_exponential_backoff"] = True
 
         if kwargs or isinstance(retry_policy, RetryPolicyModel):
+            if AIRFLOW_3_RETRY_SUPPORTED:
+                kwargs.setdefault("retry_policy", None)
             kwargs[CUSTOM_RETRY_POLICY_KEY] = retry_policy
 
         return kwargs

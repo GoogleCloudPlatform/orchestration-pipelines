@@ -163,6 +163,7 @@ PROTECTED_AIRFLOW_TASK_ATTRS = frozenset(
         "on_retry_callback",
         "on_execute_callback",
         "on_skipped_callback",
+        "retry_policy",
     }
 )
 

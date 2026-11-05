@@ -18,7 +18,10 @@ import unittest
 from datetime import timedelta
 from unittest.mock import MagicMock
 
+import pytest
+
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.retry_resolver import (
+    AIRFLOW_3_RETRY_SUPPORTED,
     CUSTOM_RETRY_POLICY_KEY,
     RetryResolver,
 )
@@ -48,14 +51,14 @@ class RetryResolverTest(unittest.TestCase):
             fixedDelay=FixedDelayStrategyModel(retryDelay="45s"),
         )
         result = RetryResolver.resolve_policy_kwargs(policy)
-        self.assertEqual(
-            result,
-            {
-                "retries": 3,
-                "retry_delay": timedelta(seconds=45),
-                CUSTOM_RETRY_POLICY_KEY: policy,
-            },
-        )
+        expected = {
+            "retries": 3,
+            "retry_delay": timedelta(seconds=45),
+            CUSTOM_RETRY_POLICY_KEY: policy,
+        }
+        if AIRFLOW_3_RETRY_SUPPORTED:
+            expected["retry_policy"] = None
+        self.assertEqual(result, expected)
 
     def test_resolve_policy_kwargs_with_exponential_backoff(self):
         """Tests resolving RetryPolicyModel with ExponentialBackoffStrategyModel."""
@@ -68,17 +71,22 @@ class RetryResolverTest(unittest.TestCase):
                 randomizeJitter=True,
             ),
         )
-        result = RetryResolver.resolve_policy_kwargs(policy)
-        self.assertEqual(
-            result,
-            {
-                "retries": 4,
-                "retry_delay": timedelta(seconds=15),
-                CUSTOM_RETRY_POLICY_KEY: policy,
-                "retry_exponential_backoff": True,
-                "max_retry_delay": timedelta(minutes=10),
-            },
-        )
+
+        with unittest.mock.patch(
+            "orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.retry_resolver.AIRFLOW_3_RETRY_SUPPORTED",
+            False,
+        ):
+            result = RetryResolver.resolve_policy_kwargs(policy)
+            self.assertEqual(
+                result,
+                {
+                    "retries": 4,
+                    "retry_delay": timedelta(seconds=15),
+                    CUSTOM_RETRY_POLICY_KEY: policy,
+                    "retry_exponential_backoff": True,
+                    "max_retry_delay": timedelta(minutes=10),
+                },
+            )
 
     def test_resolve_policy_kwargs_with_exponential_backoff_without_max_delay(
         self,
@@ -91,16 +99,88 @@ class RetryResolverTest(unittest.TestCase):
                 maxDelay=None,
             ),
         )
-        result = RetryResolver.resolve_policy_kwargs(policy)
-        self.assertEqual(
-            result,
-            {
-                "retries": 3,
-                "retry_delay": timedelta(seconds=20),
-                CUSTOM_RETRY_POLICY_KEY: policy,
-                "retry_exponential_backoff": True,
-            },
+        with unittest.mock.patch(
+            "orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.retry_resolver.AIRFLOW_3_RETRY_SUPPORTED",
+            False,
+        ):
+            result = RetryResolver.resolve_policy_kwargs(policy)
+
+            self.assertEqual(
+                result,
+                {
+                    "retries": 3,
+                    "retry_delay": timedelta(seconds=20),
+                    CUSTOM_RETRY_POLICY_KEY: policy,
+                    "retry_exponential_backoff": True,
+                },
+            )
+
+    @pytest.mark.skipif(
+        not AIRFLOW_3_RETRY_SUPPORTED,
+        reason="Requires Airflow 3.3+ (airflow.sdk.definitions.retry_policy)",
+    )
+    def test_resolve_policy_kwargs_with_backoff_airflow_3(self):
+        """Tests resolving RetryPolicyModel with ExponentialBackoffStrategyModel."""
+        policy = RetryPolicyModel(
+            maxRetries=4,
+            exponentialBackoff=ExponentialBackoffStrategyModel(
+                initialDelay="30s",
+                multiplier=4.0,
+                maxDelay=None,
+            ),
         )
+
+        result = RetryResolver.resolve_policy_kwargs(policy)
+        self.assertEqual(result["retries"], 4)
+        self.assertEqual(result["retry_delay"], timedelta(seconds=30))
+        self.assertEqual(result[CUSTOM_RETRY_POLICY_KEY], policy)
+
+        from orchestration_pipelines_lib.dag_generator.airflow_adapters.airflow_3.backoff_retry_policy import (
+            BackoffRetryPolicy,
+        )
+
+        self.assertIsInstance(result["retry_policy"], BackoffRetryPolicy)
+        self.assertEqual(result["retry_policy"].initial_delay, "30s")
+        self.assertEqual(result["retry_policy"].multiplier, 4.0)
+        self.assertIsNone(result["retry_policy"].max_delay)
+        self.assertFalse(result["retry_policy"].randomize_jitter)
+
+    @pytest.mark.skipif(
+        not AIRFLOW_3_RETRY_SUPPORTED,
+        reason="Requires Airflow 3.3+ (airflow.sdk.definitions.retry_policy)",
+    )
+    def test_action_fixed_delay_clears_inherited_default_args_retry_policy_in_airflow_3(
+        self,
+    ):
+        """Tests that an action-level fixedDelay emits retry_policy=None to clear defaults."""
+        from orchestration_pipelines_lib.dag_generator.airflow_adapters.airflow_3.backoff_retry_policy import (
+            BackoffRetryPolicy,
+        )
+
+        default_policy = RetryPolicyModel(
+            maxRetries=3,
+            exponentialBackoff=ExponentialBackoffStrategyModel(
+                initialDelay="10s",
+                multiplier=2.0,
+            ),
+        )
+        defaults = DefaultsModel(
+            cloudDefault=CloudDefaultsModel(project="p", region="r"),
+            executionConfigDefault=ExecutionConfigDefaultsModel(retries=1),
+            retryPolicy=default_policy,
+        )
+        dag_default_args = RetryResolver.resolve_default_args(defaults)
+        self.assertIsInstance(
+            dag_default_args["retry_policy"], BackoffRetryPolicy
+        )
+
+        action_policy = RetryPolicyModel(
+            maxRetries=2,
+            fixedDelay=FixedDelayStrategyModel(retryDelay="30s"),
+        )
+        action_kwargs = RetryResolver.resolve_policy_kwargs(action_policy)
+        self.assertIn("retry_policy", action_kwargs)
+        self.assertIsNone(action_kwargs["retry_policy"])
 
     def test_resolve_default_args_with_retry_policy(self):
         """Tests resolving default_args from DefaultsModel with retryPolicy."""
@@ -114,14 +194,15 @@ class RetryResolverTest(unittest.TestCase):
             retryPolicy=policy,
         )
         result = RetryResolver.resolve_default_args(defaults)
-        self.assertEqual(
-            result,
-            {
-                "retries": 4,
-                "retry_delay": timedelta(minutes=2),
-                CUSTOM_RETRY_POLICY_KEY: policy,
-            },
-        )
+        expected = {
+            "retries": 4,
+            "retry_delay": timedelta(minutes=2),
+            CUSTOM_RETRY_POLICY_KEY: policy,
+        }
+        if AIRFLOW_3_RETRY_SUPPORTED:
+            expected["retry_policy"] = None
+
+        self.assertEqual(result, expected)
 
     def test_resolve_default_args_fallback_to_execution_config(self):
         """Tests resolving default_args falls back to executionConfigDefault when retryPolicy is None."""
@@ -158,14 +239,15 @@ class RetryResolverTest(unittest.TestCase):
         )
         action = MagicMock(retryPolicy=policy)
         result = RetryResolver.resolve_action_kwargs(action)
-        self.assertEqual(
-            result,
-            {
-                "retries": 5,
-                "retry_delay": timedelta(seconds=10),
-                CUSTOM_RETRY_POLICY_KEY: policy,
-            },
-        )
+        expected = {
+            "retries": 5,
+            "retry_delay": timedelta(seconds=10),
+            CUSTOM_RETRY_POLICY_KEY: policy,
+        }
+        if AIRFLOW_3_RETRY_SUPPORTED:
+            expected["retry_policy"] = None
+
+        self.assertEqual(result, expected)
 
     def test_calculate_delay_fixed_delay(self):
         """Tests calculate_delay returns fixed timedelta for fixedDelay."""

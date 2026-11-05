@@ -25,6 +25,9 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 from airflow.models import DAG
 
+from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.retry_resolver import (
+    AIRFLOW_3_RETRY_SUPPORTED,
+)
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.task_utils import (  # noqa: E501
     _get_config_or_default,
     _upload_inline_query_to_gcs,
@@ -871,10 +874,14 @@ def test_get_action_retry_kwargs_max_retries_only():
 
     result = get_action_retry_kwargs(action)
 
-    assert result == {
+    expected = {
         "retries": 3,
         "_op_custom_retry_policy": action.retryPolicy,
     }
+    if AIRFLOW_3_RETRY_SUPPORTED:
+        expected["retry_policy"] = None
+
+    assert result == expected
 
 
 def test_get_action_retry_kwargs_with_fixed_delay():
@@ -885,11 +892,15 @@ def test_get_action_retry_kwargs_with_fixed_delay():
 
     result = get_action_retry_kwargs(action)
 
-    assert result == {
+    expected = {
         "retries": 2,
         "retry_delay": timedelta(seconds=30),
         "_op_custom_retry_policy": action.retryPolicy,
     }
+    if AIRFLOW_3_RETRY_SUPPORTED:
+        expected["retry_policy"] = None
+
+    assert result == expected
 
 
 def test_create_bq_operation_task_with_retry_policy():
