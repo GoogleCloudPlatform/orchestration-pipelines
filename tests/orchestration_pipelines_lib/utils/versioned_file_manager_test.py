@@ -14,12 +14,15 @@
 #
 """Unit tests for the VersionedFileManager class."""
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
-from orchestration_pipelines_lib.utils.file_manager import \
-    OrchestrationPipelinesInitializationError
-from orchestration_pipelines_lib.utils.versioned_file_manager import \
-    VersionedFileManager
+from orchestration_pipelines_lib.utils.file_manager import (
+    FileManager,
+    OrchestrationPipelinesInitializationError,
+)
+from orchestration_pipelines_lib.utils.versioned_file_manager import (
+    VersionedFileManager,
+)
 
 
 class TestVersionedFileManager(unittest.TestCase):
@@ -117,3 +120,67 @@ class TestVersionedFileManager(unittest.TestCase):
         self.versioned_fm.exists("my_file.txt")
         mock_super_exists.assert_called_once_with(
             "resolved/path/to/my_file.txt")
+
+    # pylint: disable=protected-access
+    @patch.dict("os.environ", {"GCS_BUCKET": "example-bucket"})
+    def test_initialization_with_custom_gcs_mount_point(self):
+        """Tests that gcs_mount_point passed to __init__ is used by to_gcs_uri."""
+        versioned_file_manager = VersionedFileManager(
+            pipeline_id=self.pipeline_id,
+            current_version=self.current_version,
+            bundle_id=self.bundle_id,
+            local_data_root="/custom/mount/data",
+            gcs_mount_point="/custom/mount",
+        )
+        self.assertEqual(
+            versioned_file_manager._gcs_mount_point, "/custom/mount"
+        )
+        resolved = versioned_file_manager.resolve_path("scripts/job.py")
+        self.assertEqual(
+            versioned_file_manager.to_gcs_uri(resolved),
+            "gs://example-bucket/data/test_bundle/versions/v1.0.0/scripts/job.py",
+        )
+
+    # pylint: disable=protected-access
+    @patch.dict("os.environ", {"GCS_BUCKET": "example-bucket"})
+    def test_from_file_manager_propagates_client_and_mount_point(self):
+        """Tests that from_file_manager propagates gcs_client and gcs_mount_point."""
+        mock_client = MagicMock()
+        base_manager = FileManager(
+            gcs_client=mock_client,
+            gcs_mount_point="/custom/mount",
+        )
+
+        versioned_file_manager = VersionedFileManager.from_file_manager(
+            base_manager=base_manager,
+            pipeline_id=self.pipeline_id,
+            current_version=self.current_version,
+            bundle_id=self.bundle_id,
+            local_data_root="/custom/mount/data",
+        )
+
+        self.assertIs(versioned_file_manager._gcs_client, mock_client)
+        self.assertEqual(
+            versioned_file_manager._gcs_mount_point, "/custom/mount"
+        )
+        resolved = versioned_file_manager.resolve_path("scripts/job.py")
+        self.assertEqual(
+            versioned_file_manager.to_gcs_uri(resolved),
+            "gs://example-bucket/data/test_bundle/versions/v1.0.0/scripts/job.py",
+        )
+
+    # pylint: disable=protected-access
+    def test_from_file_manager_propagates_none_mount_point(self):
+        """Tests that from_file_manager preserves None gcs_mount_point."""
+        mock_client = MagicMock()
+        base_manager = FileManager(gcs_client=mock_client)
+
+        versioned_file_manager = VersionedFileManager.from_file_manager(
+            base_manager=base_manager,
+            pipeline_id=self.pipeline_id,
+            current_version=self.current_version,
+            bundle_id=self.bundle_id,
+        )
+
+        self.assertIs(versioned_file_manager._gcs_client, mock_client)
+        self.assertIsNone(versioned_file_manager._gcs_mount_point)

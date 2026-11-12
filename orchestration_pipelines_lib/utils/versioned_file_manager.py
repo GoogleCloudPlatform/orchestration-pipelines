@@ -40,6 +40,7 @@ class VersionedFileManager(FileManager):
         bundle_id: str,
         local_data_root: str = "/data",
         gcs_client: Optional[Any] = None,
+        gcs_mount_point: str | None = None,
     ):
         """Initializes the VersionedFileManager.
 
@@ -49,12 +50,13 @@ class VersionedFileManager(FileManager):
             bundle_id: The identifier of the bundle.
             local_data_root: The local mount point for the '/data/' directory.
             gcs_client: An optional pre-configured GCS client.
+            gcs_mount_point: Optional local mount point for the GCS bucket.
 
         Raises:
             OrchestrationPipelinesInitializationError: If pipeline_id,
                 current_version, or bundle_id is empty.
         """
-        super().__init__(gcs_client)
+        super().__init__(gcs_client, gcs_mount_point=gcs_mount_point)
         if not pipeline_id:
             raise OrchestrationPipelinesInitializationError(
                 "pipeline_id cannot be empty."
@@ -81,17 +83,19 @@ class VersionedFileManager(FileManager):
         bundle_id: str,
         local_data_root: str = "/data",
     ) -> VersionedFileManager:
-        """Creates a VersionedFileManager by reusing GCS client.
+        """Creates a VersionedFileManager reusing GCS client and mount point.
 
         Args:
-            base_manager: Base FileManager instance to reuse the client from.
+            base_manager: Base FileManager instance to reuse the GCS client
+                and gcs_mount_point from.
             pipeline_id: The unique identifier of the current pipeline.
             current_version: The version hash of the current pipeline execution.
             bundle_id: The identifier of the bundle.
             local_data_root: The local mount point for the '/data/' directory.
 
         Returns:
-            A new VersionedFileManager instance sharing the same GCS client.
+            A new VersionedFileManager instance sharing the same GCS client
+            and gcs_mount_point.
         """
         return cls(
             pipeline_id=pipeline_id,
@@ -99,6 +103,7 @@ class VersionedFileManager(FileManager):
             bundle_id=bundle_id,
             local_data_root=local_data_root,
             gcs_client=base_manager._gcs_client,  # pylint: disable=protected-access
+            gcs_mount_point=base_manager._gcs_mount_point,  # pylint: disable=protected-access
         )
 
     def set_version(self, version_id: str):

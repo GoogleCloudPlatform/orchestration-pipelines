@@ -15,6 +15,7 @@
 """Unit tests for the FileManager class."""
 
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, mock_open, patch
 
 import pytest
@@ -303,6 +304,43 @@ class TestFileManager(unittest.TestCase):
         mock_exists.assert_any_call(local_path)
         mock_exists.assert_any_call(gcs_path)
 
+    @patch.dict("os.environ", {"GCS_BUCKET": "example-bucket"})
+    @patch.object(FileManager, "exists")
+    def test_get_blob_reference_custom_mount_point_param(self, mock_exists):
+        """Tests get_blob_reference with a custom gcs_mount_point parameter."""
+        file_manager = FileManager(
+            gcs_client=self.mock_gcs_client,
+            gcs_mount_point="/custom/gcs/mount",
+        )
+        local_path = "/custom/gcs/mount/dags/my_dag.py"
+        gcs_path = "gs://example-bucket/dags/my_dag.py"
+        mock_exists.side_effect = [True, True]
+
+        result = file_manager.get_blob_reference(local_path)
+
+        self.assertEqual(result, gcs_path)
+        self.assertEqual(mock_exists.call_count, 2)
+        mock_exists.assert_any_call(local_path)
+        mock_exists.assert_any_call(gcs_path)
+
+    @patch.dict(
+        "os.environ",
+        {"GCS_BUCKET": "example-bucket", "GCS_MOUNT_POINT": "/env/gcs/mount"},
+    )
+    @patch.object(FileManager, "exists")
+    def test_get_blob_reference_custom_mount_point_env(self, mock_exists):
+        """Tests get_blob_reference with GCS_MOUNT_POINT environment variable."""
+        local_path = "/env/gcs/mount/dags/my_dag.py"
+        gcs_path = "gs://example-bucket/dags/my_dag.py"
+        mock_exists.side_effect = [True, True]
+
+        result = self.file_manager.get_blob_reference(local_path)
+
+        self.assertEqual(result, gcs_path)
+        self.assertEqual(mock_exists.call_count, 2)
+        mock_exists.assert_any_call(local_path)
+        mock_exists.assert_any_call(gcs_path)
+
     # pylint: disable=protected-access
     def test_extract_relative_path_success(self):
         """Tests extract_relative_path with valid root and full path."""
@@ -390,6 +428,247 @@ def test_to_gcs_uri_success(
     result = file_manager.to_gcs_uri(resolved_path)
 
     assert result == expected_uri
+
+
+@pytest.mark.parametrize(
+    ("mount_point", "resolved_path", "expected_uri"),
+    [
+        (
+            "/custom/mount",
+            "/custom/mount/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+        (
+            "/custom/mount/",
+            "/custom/mount/data/bundle/file.txt",
+            "gs://example-bucket/data/bundle/file.txt",
+        ),
+        (
+            "/custom/mount//",
+            "/custom/mount/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+        (
+            "/custom/./mount",
+            "/custom/mount/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+        (
+            "/custom/mount",
+            "/custom/mount//dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+        (
+            "/custom/mount",
+            "/custom/mount/dags/../data/file.txt",
+            "gs://example-bucket/data/file.txt",
+        ),
+        (
+            "/custom/mount",
+            "/custom/mount",
+            "gs://example-bucket/",
+        ),
+        (
+            "/",
+            "/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+    ],
+)
+def test_to_gcs_uri_with_custom_mount_point_param(
+    monkeypatch: pytest.MonkeyPatch,
+    mount_point: str,
+    resolved_path: str,
+    expected_uri: str,
+) -> None:
+    """Tests that to_gcs_uri converts paths using a custom gcs_mount_point parameter."""
+    monkeypatch.setenv("GCS_BUCKET", "example-bucket")
+    file_manager = FileManager(
+        gcs_client=MagicMock(), gcs_mount_point=mount_point
+    )
+
+    assert file_manager.to_gcs_uri(resolved_path) == expected_uri
+
+
+def test_to_gcs_uri_with_relative_dot_mount_point(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Tests that GCS_MOUNT_POINT='.' matches relative paths from resolve_path()."""
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+    monkeypatch.setenv("GCS_BUCKET", "example-bucket")
+    monkeypatch.setenv("GCS_MOUNT_POINT", ".")
+    monkeypatch.delenv("DAGS_FOLDER", raising=False)
+    monkeypatch.delenv("AIRFLOW__CORE__DAGS_FOLDER", raising=False)
+
+    file_manager = FileManager(gcs_client=MagicMock())
+    resolved = file_manager.resolve_path("dags/file.txt")
+
+    assert resolved == "dags/file.txt"
+    assert (
+        file_manager.to_gcs_uri(resolved) == "gs://example-bucket/dags/file.txt"
+    )
+
+
+@pytest.mark.parametrize(
+    ("mount_point", "bad_path"),
+    [
+        ("/custom/mount", "/custom/mount/dags/../../secret"),
+        ("/custom/mount", "/custom/mount-other/dags/file.txt"),
+        (".", "../outside.txt"),
+    ],
+)
+def test_to_gcs_uri_rejects_traversal_and_sibling_paths(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    mount_point: str,
+    bad_path: str,
+) -> None:
+    """Tests that to_gcs_uri rejects traversal and sibling prefix paths."""
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+    monkeypatch.setenv("GCS_BUCKET", "example-bucket")
+    file_manager = FileManager(
+        gcs_client=MagicMock(), gcs_mount_point=mount_point
+    )
+
+    with pytest.raises(OrchestrationPipelinesInvalidPathError) as exc_info:
+        file_manager.to_gcs_uri(bad_path)
+
+    assert "Path is not within the expected GCS mount point" in str(
+        exc_info.value
+    )
+
+
+@pytest.mark.parametrize("empty_path", ["", "   "])
+@pytest.mark.parametrize("mount_point", [".", "/", "/home/airflow/gcs/"])
+def test_to_gcs_uri_rejects_empty_and_whitespace_paths(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    empty_path: str,
+    mount_point: str,
+) -> None:
+    """Tests that to_gcs_uri rejects empty or whitespace-only paths."""
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+    monkeypatch.setenv("GCS_BUCKET", "example-bucket")
+    monkeypatch.setenv("GCS_MOUNT_POINT", mount_point)
+    file_manager = FileManager(gcs_client=MagicMock())
+
+    with pytest.raises(OrchestrationPipelinesInvalidPathError) as exc_info:
+        file_manager.to_gcs_uri(empty_path)
+
+    assert "empty local path" in str(exc_info.value)
+
+
+def test_get_blob_reference_rejects_empty_path_when_data_root_exists(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Tests that get_blob_reference rejects '' even when data_root exists."""
+    work_dir = tmp_path / "work"
+    work_dir.mkdir()
+    monkeypatch.chdir(work_dir)
+    monkeypatch.setenv("GCS_BUCKET", "example-bucket")
+    monkeypatch.setenv("GCS_MOUNT_POINT", ".")
+    file_manager = FileManager(gcs_client=MagicMock(), data_root=str(work_dir))
+
+    with pytest.raises(OrchestrationPipelinesInvalidPathError) as exc_info:
+        file_manager.get_blob_reference("")
+
+    assert "empty local path" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("param_mount", "env_mount", "resolved_path", "expected_uri"),
+    [
+        (
+            "   ",
+            "/env/mount",
+            "/env/mount/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+        (
+            "   ",
+            "   ",
+            "/home/airflow/gcs/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+        (
+            None,
+            "   ",
+            "/home/airflow/gcs/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+    ],
+)
+def test_to_gcs_uri_whitespace_mount_point_falls_back(
+    monkeypatch: pytest.MonkeyPatch,
+    param_mount: str | None,
+    env_mount: str,
+    resolved_path: str,
+    expected_uri: str,
+) -> None:
+    """Tests that whitespace-only mount points fall back to env or default."""
+    monkeypatch.setenv("GCS_BUCKET", "example-bucket")
+    monkeypatch.setenv("GCS_MOUNT_POINT", env_mount)
+    file_manager = FileManager(
+        gcs_client=MagicMock(), gcs_mount_point=param_mount
+    )
+
+    assert file_manager.to_gcs_uri(resolved_path) == expected_uri
+
+
+@pytest.mark.parametrize(
+    ("env_mount_point", "resolved_path", "expected_uri"),
+    [
+        (
+            "/env/mount",
+            "/env/mount/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+        (
+            "/env/mount/",
+            "/env/mount/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+    ],
+)
+def test_to_gcs_uri_with_custom_mount_point_env(
+    file_manager: FileManager,
+    monkeypatch: pytest.MonkeyPatch,
+    env_mount_point: str,
+    resolved_path: str,
+    expected_uri: str,
+) -> None:
+    """Tests that to_gcs_uri converts paths using the GCS_MOUNT_POINT env var."""
+    monkeypatch.setenv("GCS_BUCKET", "example-bucket")
+    monkeypatch.setenv("GCS_MOUNT_POINT", env_mount_point)
+
+    assert file_manager.to_gcs_uri(resolved_path) == expected_uri
+
+
+def test_to_gcs_uri_param_overrides_env_mount_point(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Tests that constructor gcs_mount_point takes precedence over GCS_MOUNT_POINT env var."""
+    monkeypatch.setenv("GCS_BUCKET", "example-bucket")
+    monkeypatch.setenv("GCS_MOUNT_POINT", "/env/mount")
+    file_manager = FileManager(
+        gcs_client=MagicMock(), gcs_mount_point="/param/mount"
+    )
+
+    assert (
+        file_manager.to_gcs_uri("/param/mount/dags/file.txt")
+        == "gs://example-bucket/dags/file.txt"
+    )
+    with pytest.raises(OrchestrationPipelinesInvalidPathError) as exc_info:
+        file_manager.to_gcs_uri("/env/mount/dags/file.txt")
+    assert "'/param/mount/'" in str(exc_info.value)
 
 
 def test_to_gcs_uri_missing_bucket_env_raises_error(

@@ -21,11 +21,13 @@ handling various file-related errors.
 """
 
 import os
+from pathlib import Path
 from typing import Any, Optional
 
 from orchestration_pipelines_lib.utils import path_utils
 
 _GCS_CLIENT = None
+DEFAULT_GCS_MOUNT_POINT = "/home/airflow/gcs/"
 
 
 def _get_gcs_client():
@@ -73,13 +75,19 @@ class FileManager:
     """
 
     def __init__(
-        self, gcs_client: Optional[Any] = None, data_root: str | None = None
+        self,
+        gcs_client: Optional[Any] = None,
+        data_root: str | None = None,
+        gcs_mount_point: str | None = None,
     ):
         """Initializes the FileManager.
 
         Args:
             gcs_client: An optional pre-configured GCS client instance.
             data_root: Folder with dags
+            gcs_mount_point: Optional local mount point for the GCS bucket.
+                Defaults to the GCS_MOUNT_POINT environment variable or
+                '/home/airflow/gcs/'.
         """
         self._gcs_client = gcs_client
         if data_root is not None:
@@ -88,6 +96,17 @@ class FileManager:
             self._data_root = os.environ.get("DAGS_FOLDER") or os.environ.get(
                 "AIRFLOW__CORE__DAGS_FOLDER", "."
             )
+        self._gcs_mount_point = gcs_mount_point
+
+    def _get_gcs_mount_point(self) -> str:
+        """Returns the normalized local GCS mount point with a trailing slash."""
+        mount_point = (
+            (self._gcs_mount_point or "").strip()
+            or os.environ.get("GCS_MOUNT_POINT", "").strip()
+            or DEFAULT_GCS_MOUNT_POINT
+        )
+        normalized = os.path.abspath(mount_point)
+        return "/" if normalized == "/" else f"{normalized}/"
 
     def _get_gcs_client(self):
         """Lazily initializes the GCS client."""
@@ -342,8 +361,8 @@ class FileManager:
         """Returns a GCS blob URI for a given resolved path.
 
         If the path is already a GCS URI, it's returned as is after checking
-        for existence. If it's a local path within a known Cloud Composer GCS
-        mount point (e.g., /home/airflow/gcs/), it's converted to its
+        for existence. If it's a local path within the configured GCS mount
+        point (defaulting to /home/airflow/gcs/), it's converted to its
         corresponding GCS URI.
 
         Args:
@@ -391,6 +410,11 @@ class FileManager:
             OrchestrationPipelinesInitializationError: If GCS_BUCKET env var
                 is not set.
         """
+        if not resolved_path or not resolved_path.strip():
+            raise OrchestrationPipelinesInvalidPathError(
+                "Cannot determine GCS reference for an empty local path."
+            )
+
         if self._is_gcs_blob(resolved_path):
             return resolved_path
 
@@ -401,16 +425,20 @@ class FileManager:
                 "Cannot determine GCS path for local file."
             )
 
-        # In Cloud Composer, gs://<bucket> is mounted at /home/airflow/gcs
-        mount_point = "/home/airflow/gcs/"
-        if resolved_path.startswith(mount_point):
-            blob_name = resolved_path.removeprefix(mount_point)
+        mount_point = self._get_gcs_mount_point()
+        mount_path = Path(mount_point)
+        normalized_path = Path(os.path.abspath(resolved_path))
+        if normalized_path.is_relative_to(mount_path):
+            relative_path = normalized_path.relative_to(mount_path)
+            blob_name = (
+                "" if relative_path == Path(".") else relative_path.as_posix()
+            )
             return f"gs://{gcs_bucket}/{blob_name}"
 
         raise OrchestrationPipelinesInvalidPathError(
             f"Cannot determine GCS reference for local path '{resolved_path}'. "
-            "Path is not within the expected Cloud Composer mount point "
-            "'/home/airflow/gcs/'."
+            "Path is not within the expected GCS mount point "
+            f"'{mount_point}'."
         )
 
     def _is_gcs_blob(self, file_path: str) -> bool:
