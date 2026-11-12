@@ -1,3 +1,4 @@
+default_stages: [pre-commit]
 exclude: '^(tests/|.*_pb2\.py|.*\.ipynb)'
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
@@ -18,3 +19,11 @@ repos:
     hooks:
       - id: markdownlint
         args: ["--config", ".markdownlint.yaml", "--fix"]
+        exclude: '^CHANGELOG\.md$'
+  - repo: local
+    hooks:
+      - id: commitizen
+        name: commitizen
+        entry: uv run --no-config --default-index https://pypi.org/simple --frozen --group dev cz check --commit-msg-file
+        language: system
+        stages: [commit-msg]

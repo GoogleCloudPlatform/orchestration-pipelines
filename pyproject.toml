@@ -42,6 +42,7 @@ text = "Apache-2.0"
 
 [dependency-groups]
 dev = [
+    "commitizen>=4.0.0",
     "pytest",
     "pytest-cov>=4.1.0",
     "coverage>=7.3.1",
@@ -123,3 +124,20 @@ quote-style = "double"
 
 [tool.ruff.lint.flake8-quotes]
 inline-quotes = "double"
+
+[tool.commitizen]
+name = "cz_conventional_commits"
+version = "1.2.1"
+tag_format = "v$version"
+legacy_tag_formats = ["$version"]
+version_files = [
+    "orchestration_pipelines_lib/__init__.py:__version__",
+    "orchestration_pipelines_models/__init__.py:__version__",
+]
+bump_message = "chore: release version $new_version"
+update_changelog_on_bump = true
+changelog_file = "CHANGELOG.md"
+changelog_incremental = true
+post_bump_hooks = [
+    "git tag -d $CZ_POST_CURRENT_TAG_VERSION",
+]
