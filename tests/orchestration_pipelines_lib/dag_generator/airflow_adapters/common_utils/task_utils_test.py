@@ -245,14 +245,14 @@ def test_create_dataproc_create_batch_operator_task_inline_sql():
     action.name = "my_sql_action"
     action.query = "SELECT 2;"
     action.filename = None
-    action.depsBucket = None
+    action.deps_bucket = None
     action.region = "us-central1"
-    action.executionTimeout = None
-    action.impersonationChain = None
+    action.execution_timeout = None
+    action.impersonation_chain = None
     action.labels = {"label1": "value1"}
-    action.triggerRule = "all_success"
-    action.config.resourceProfile.runtimeConfig = {}
-    action.config.resourceProfile.environmentConfig = {}
+    action.trigger_rule = "all_success"
+    action.config.resource_profile.runtime_config = {}
+    action.config.resource_profile.environment_config = {}
     action.params = None
     pipeline = MagicMock()
     pipeline.defaults.cloudDefault.project = "my-pipeline-project"
@@ -349,17 +349,17 @@ def test_create_bq_dts_task():
 
     action = MagicMock()
     action.name = "my_dts_action"
-    action.config.projectId = "dts-proj"
+    action.config.project_id = "dts-proj"
     action.config.location = "dts-loc"
-    action.config.transferConfigId = "config-789"
-    action.config.runtimeParams = None
-    action.config.requestedRunTime = "2026-06-23T00:00:00Z"
-    action.config.requestedTimeRange = None
-    action.config.impersonationChain = [
+    action.config.transfer_config_id = "config-789"
+    action.config.runtime_params = None
+    action.config.requested_run_time = "2026-06-23T00:00:00Z"
+    action.config.requested_time_range = None
+    action.config.impersonation_chain = [
         "dts-sa@dts-proj.iam.gserviceaccount.com"
     ]
-    action.executionTimeout = "1000s"
-    action.triggerRule = "all_success"
+    action.execution_timeout = "1000s"
+    action.trigger_rule = "all_success"
     action.type = "sql"
     pipeline = MagicMock()
     pipeline.defaults.cloudDefault.project = "default-proj"
@@ -390,27 +390,27 @@ def test_create_bq_dts_task():
 
 
 def test_create_bq_dts_task_with_time_range():
-    """Tests creating BigQuery DTS TaskGroup with requestedTimeRange."""
+    """Tests creating BigQuery DTS TaskGroup with requested_time_range."""
     import pendulum
     from airflow.models import DAG
     from airflow.utils.task_group import TaskGroup
 
     action = MagicMock()
     action.name = "my_dts_action_range"
-    action.config.projectId = "dts-proj"
+    action.config.project_id = "dts-proj"
     action.config.location = "dts-loc"
-    action.config.transferConfigId = "config-789"
-    action.config.runtimeParams = None
-    action.config.requestedRunTime = None
-    action.config.requestedTimeRange = {
+    action.config.transfer_config_id = "config-789"
+    action.config.runtime_params = None
+    action.config.requested_run_time = None
+    action.config.requested_time_range = {
         "start_time": "2026-06-20T00:00:00Z",
         "end_time": "2026-06-21T00:00:00Z",
     }
-    action.config.impersonationChain = [
+    action.config.impersonation_chain = [
         "dts-sa@dts-proj.iam.gserviceaccount.com"
     ]
-    action.executionTimeout = "1000s"
-    action.triggerRule = "all_success"
+    action.execution_timeout = "1000s"
+    action.trigger_rule = "all_success"
     action.type = "pyspark"
     pipeline = MagicMock()
     pipeline.defaults.cloudDefault.project = "default-proj"
@@ -452,15 +452,15 @@ def test_create_bq_dts_task_defaults():
 
     action = MagicMock()
     action.name = "my_dts_action_defaults"
-    action.config.projectId = None
+    action.config.project_id = None
     action.config.location = None
-    action.config.transferConfigId = "config-123"
-    action.config.runtimeParams = None
-    action.config.requestedRunTime = None
-    action.config.requestedTimeRange = None
-    action.config.impersonationChain = None
-    action.executionTimeout = None
-    action.triggerRule = "all_success"
+    action.config.transfer_config_id = "config-123"
+    action.config.runtime_params = None
+    action.config.requested_run_time = None
+    action.config.requested_time_range = None
+    action.config.impersonation_chain = None
+    action.execution_timeout = None
+    action.trigger_rule = "all_success"
     action.type = "notebook"
     pipeline = MagicMock()
     pipeline.defaults.cloudDefault.project = "default-proj"
@@ -491,8 +491,8 @@ def test_create_local_dataform_task_with_labels_and_params():
     action.name = "my_dataform_action"
     action.labels = {"env": "prod", "team": "data"}
     action.params = {"run_date": "2024-01-01", "id": "123"}
-    action.executionTimeout = "600s"
-    action.triggerRule = "all_success"
+    action.execution_timeout = "600s"
+    action.trigger_rule = "all_success"
     pipeline = MagicMock()
     dag = DAG(dag_id="test_dataform_dag", start_date=pendulum.today("UTC"))
     gcs_path = "gs://example-bucket/workspace"
@@ -521,8 +521,8 @@ def test_create_local_dataform_task_without_labels_and_params():
     action.name = "my_dataform_action"
     action.labels = None
     action.params = None
-    action.executionTimeout = None
-    action.triggerRule = "all_success"
+    action.execution_timeout = None
+    action.trigger_rule = "all_success"
     pipeline = MagicMock()
     dag = DAG(dag_id="test_dataform_dag", start_date=pendulum.today("UTC"))
     gcs_path = "gs://example-bucket/workspace"
@@ -551,8 +551,8 @@ def test_create_ai_task_vertex_upload_model():
     action.name = "upload_model_vertex"
     action.provider = "agent_platform"
     action.ai_action_type = "model_upload"
-    action.executionTimeout = "600s"
-    action.triggerRule = "all_success"
+    action.execution_timeout = "600s"
+    action.trigger_rule = "all_success"
     action.config.model_name = "Predictor"
     action.config.description = "Model"
     action.config.model_artifact_uri = "gs://my-bucket/models/spark_rf_model"
@@ -561,6 +561,9 @@ def test_create_ai_task_vertex_upload_model():
     )
     action.config.project_id = "custom-project"
     action.config.location = "us-central1"
+    action.config.impersonation_chain = [
+        "sa@custom-project.iam.gserviceaccount.com"
+    ]
     action.labels = {"model_type": "rf", "env": "prod"}
     pipeline = MagicMock()
     pipeline.defaults.cloudDefault.project = "default-project"
@@ -571,6 +574,9 @@ def test_create_ai_task_vertex_upload_model():
     assert task.task_id == "upload_model_vertex"
     assert task.project_id == "custom-project"
     assert task.region == "us-central1"
+    assert task.impersonation_chain == [
+        "sa@custom-project.iam.gserviceaccount.com"
+    ]
     assert task.model == {
         "display_name": "Predictor",
         "artifact_uri": "gs://my-bucket/models/spark_rf_model",
@@ -601,8 +607,8 @@ def test_create_ai_task_vertex_batch_inference():
     action.name = "run_vertex_batch_prediction"
     action.provider = "agent_platform"
     action.ai_action_type = "batch_inference"
-    action.executionTimeout = "1200s"
-    action.triggerRule = "all_success"
+    action.execution_timeout = "1200s"
+    action.trigger_rule = "all_success"
     action.config.job_display_name = "days_batch_pred"
     action.config.model_name = "projects/123/locations/us-central1/models/456"
     action.config.instances_format = "bigquery"
@@ -688,12 +694,12 @@ def test_dataproc_ephemeral_task_setup_and_teardown(mock_get_path, mock_upload):
     action.config.region = "us-central1"
     action.config.cluster_name = "test-cluster"
     action.config.properties = {}
-    action.depsBucket = None
-    action.pyFiles = None
-    action.impersonationChain = None
-    action.triggerRule = "all_success"
+    action.deps_bucket = None
+    action.py_files = None
+    action.impersonation_chain = None
+    action.trigger_rule = "all_success"
     action.labels = {"key": "val"}
-    action.executionTimeout = None
+    action.execution_timeout = None
     dag = DAG(
         dag_id="test_dag_ephemeral",
         start_date=pendulum.today("UTC").add(days=-1),
@@ -788,12 +794,12 @@ def python_script_action_full() -> PythonScriptActionModel:
         name="my_python_task",
         type="script",
         filename="my_script.py",
-        dependsOn=None,
-        executionTimeout="10m",
-        triggerRule="all_success",
+        depends_on=None,
+        execution_timeout="10m",
+        trigger_rule="all_success",
         config=PythonScriptConfigurationModel(
-            pythonCallable="my_module.my_function",
-            opKwargs={"param1": "value1", "param2": "value2"},
+            python_callable="my_module.my_function",
+            op_kwargs={"param1": "value1", "param2": "value2"},
         ),
     )
 
@@ -807,10 +813,10 @@ def python_script_action_minimal(
         python_script_action_full,
         name="my_minimal_task",
         filename="minimal_script.py",
-        executionTimeout=None,
+        execution_timeout=None,
         config=PythonScriptConfigurationModel(
-            pythonCallable="minimal.func",
-            opKwargs=None,
+            python_callable="minimal.func",
+            op_kwargs=None,
         ),
     )
 
@@ -858,8 +864,8 @@ def test_creates_operator_with_minimal_params(
 
 
 def test_get_action_retry_kwargs_none():
-    """Tests get_action_retry_kwargs when action has no retryPolicy."""
-    action = MagicMock(retryPolicy=None)
+    """Tests get_action_retry_kwargs when action has no retry_policy."""
+    action = MagicMock(retry_policy=None)
 
     result = get_action_retry_kwargs(action)
 
@@ -867,16 +873,16 @@ def test_get_action_retry_kwargs_none():
 
 
 def test_get_action_retry_kwargs_max_retries_only():
-    """Tests get_action_retry_kwargs with maxRetries only."""
+    """Tests get_action_retry_kwargs with max_retries only."""
     action = MagicMock()
-    action.retryPolicy.maxRetries = 3
-    action.retryPolicy.fixedDelay = None
+    action.retry_policy.max_retries = 3
+    action.retry_policy.fixed_delay = None
 
     result = get_action_retry_kwargs(action)
 
     expected = {
         "retries": 3,
-        "_op_custom_retry_policy": action.retryPolicy,
+        "_op_custom_retry_policy": action.retry_policy,
     }
     if AIRFLOW_3_RETRY_SUPPORTED:
         expected["retry_policy"] = None
@@ -885,17 +891,17 @@ def test_get_action_retry_kwargs_max_retries_only():
 
 
 def test_get_action_retry_kwargs_with_fixed_delay():
-    """Tests get_action_retry_kwargs with maxRetries and fixedDelay."""
+    """Tests get_action_retry_kwargs with max_retries and fixed_delay."""
     action = MagicMock()
-    action.retryPolicy.maxRetries = 2
-    action.retryPolicy.fixedDelay.retryDelay = "30s"
+    action.retry_policy.max_retries = 2
+    action.retry_policy.fixed_delay.retry_delay = "30s"
 
     result = get_action_retry_kwargs(action)
 
     expected = {
         "retries": 2,
         "retry_delay": timedelta(seconds=30),
-        "_op_custom_retry_policy": action.retryPolicy,
+        "_op_custom_retry_policy": action.retry_policy,
     }
     if AIRFLOW_3_RETRY_SUPPORTED:
         expected["retry_policy"] = None
@@ -914,14 +920,14 @@ def test_create_bq_operation_task_with_retry_policy():
     action.filename = None
     action.params = None
     action.labels = None
-    action.config.destinationTable = None
+    action.config.destination_table = None
     action.config.location = "US"
-    action.executionTimeout = None
-    action.impersonationChain = None
-    action.triggerRule = "all_success"
+    action.execution_timeout = None
+    action.impersonation_chain = None
+    action.trigger_rule = "all_success"
     action.type = "sql"
-    action.retryPolicy.maxRetries = 4
-    action.retryPolicy.fixedDelay.retryDelay = "1m"
+    action.retry_policy.max_retries = 4
+    action.retry_policy.fixed_delay.retry_delay = "1m"
     pipeline = MagicMock()
     pipeline.defaults.cloudDefault.project = "test-project"
     dag = DAG(dag_id="test_dag_bq_retry", start_date=pendulum.today("UTC"))
@@ -930,7 +936,7 @@ def test_create_bq_operation_task_with_retry_policy():
 
     assert task.retries == 4
     assert task.retry_delay == timedelta(minutes=1)
-    assert task._op_custom_retry_policy == action.retryPolicy
+    assert task._op_custom_retry_policy == action.retry_policy
 
 
 def test_runtime_wrapper_imports_and_filters_kwargs(
@@ -966,20 +972,20 @@ def test_runtime_wrapper_imports_and_filters_kwargs(
 
 @pytest.fixture
 def venv_action_req_path() -> PythonVirtualenvActionModel:
-    """Returns a virtualenv action configured with requirementsPath."""
+    """Returns a virtualenv action configured with requirements_path."""
     return PythonVirtualenvActionModel(
         name="my_venv_task_path",
         type="python-virtual-env",
         filename="my_script.py",
-        dependsOn=None,
-        executionTimeout="15m",
-        triggerRule="all_done",
+        depends_on=None,
+        execution_timeout="15m",
+        trigger_rule="all_done",
         config=PythonVirtualenvConfigurationModel(
-            pythonCallable="my_module.my_func",
-            opKwargs={"param": "value"},
-            requirementsPath="/path/to/requirements.txt",
+            python_callable="my_module.my_func",
+            op_kwargs={"param": "value"},
+            requirements_path="/path/to/requirements.txt",
             requirements=["pandas", "numpy"],
-            systemSitePackages=True,
+            system_site_packages=True,
         ),
     )
 
@@ -992,13 +998,13 @@ def venv_action_req_list(
     return replace(
         venv_action_req_path,
         name="my_venv_task_list",
-        executionTimeout="10m",
-        triggerRule="all_success",
+        execution_timeout="10m",
+        trigger_rule="all_success",
         config=replace(
             venv_action_req_path.config,
-            requirementsPath=None,
+            requirements_path=None,
             requirements=["pandas==2.0.0", "requests"],
-            systemSitePackages=False,
+            system_site_packages=False,
         ),
     )
 
@@ -1011,10 +1017,10 @@ def venv_action_minimal(
     return replace(
         venv_action_req_path,
         name="my_venv_task_min",
-        executionTimeout=None,
-        triggerRule="all_success",
+        execution_timeout=None,
+        trigger_rule="all_success",
         config=PythonVirtualenvConfigurationModel(
-            pythonCallable="my_module.my_func",
+            python_callable="my_module.my_func",
         ),
     )
 
@@ -1029,7 +1035,7 @@ def test_creates_venv_task_prefers_requirements_path(
     sample_dag,
     mock_utils,
 ):
-    """Tests creating virtualenv task prefers requirementsPath."""
+    """Tests creating virtualenv task prefers requirements_path."""
     mock_utils.import_callable.return_value = _dummy_venv_callable
 
     result = create_python_virtualenv_task(
@@ -1060,7 +1066,7 @@ def test_creates_venv_task_uses_requirements_list(
     sample_dag,
     mock_utils,
 ):
-    """Tests creating virtualenv task when requirementsPath is None."""
+    """Tests creating virtualenv task when requirements_path is None."""
     mock_utils.import_callable.return_value = _dummy_venv_callable
 
     result = create_python_virtualenv_task(
@@ -1130,12 +1136,12 @@ def dbt_action_full() -> DBTActionModel:
         name="dbt_full_run",
         type="dbt_pipeline",
         engine="dbt",
-        executionMode="local",
-        dependsOn=None,
+        execution_mode="local",
+        depends_on=None,
         source=DbtLocalExecutionModel(path="/opt/dbt/my_project"),
         params={"vars": '{"date": "2023-01-01"}'},
-        executionTimeout="30m",
-        triggerRule="all_success",
+        execution_timeout="30m",
+        trigger_rule="all_success",
     )
 
 
@@ -1147,7 +1153,7 @@ def dbt_action_minimal(dbt_action_full: DBTActionModel) -> DBTActionModel:
         name="dbt_minimal_run",
         source=DbtLocalExecutionModel(path="/opt/dbt/minimal_project"),
         params={},
-        executionTimeout=None,
+        execution_timeout=None,
     )
 
 
@@ -1558,9 +1564,9 @@ def orch_action_full() -> OrchestrationPipelineActionModel:
         pipeline_id="target_pipeline_base",
         bundle_id="bundle_xyz",
         wait_for_completion=True,
-        dependsOn=None,
-        executionTimeout="1h",
-        triggerRule="all_success",
+        depends_on=None,
+        execution_timeout="1h",
+        trigger_rule="all_success",
     )
 
 
@@ -1574,7 +1580,7 @@ def orch_action_minimal(
         name="trigger_minimal",
         bundle_id=None,
         wait_for_completion=None,
-        executionTimeout=None,
+        execution_timeout=None,
     )
 
 
@@ -1635,11 +1641,11 @@ def dataform_action_full() -> DataformActionModel:
     return DataformActionModel(
         name="dataform_run_full",
         type="dataform_pipeline",
-        executionMode="service",
-        dependsOn=None,
-        executionTimeout="45m",
-        triggerRule="all_success",
-        dataformServiceConfig=DataformServiceModel(
+        execution_mode="service",
+        depends_on=None,
+        execution_timeout="45m",
+        trigger_rule="all_success",
+        dataform_service_config=DataformServiceModel(
             repository_id="my_dataform_repo",
             workflow_invocation={
                 "compilationResult": "projects/.../compilationResults/123"
@@ -1656,8 +1662,8 @@ def dataform_action_minimal(
     return replace(
         dataform_action_full,
         name="dataform_run_minimal",
-        executionTimeout=None,
-        dataformServiceConfig=DataformServiceModel(
+        execution_timeout=None,
+        dataform_service_config=DataformServiceModel(
             repository_id="my_minimal_repo",
             workflow_invocation={
                 "compilationResult": "projects/.../compilationResults/456"
@@ -1724,7 +1730,7 @@ def test_create_dataform_task_delegates_to_local_when_execution_mode_is_local(
     action = replace(
         dataform_action_full,
         name="local_dataform_action",
-        executionMode="local",
+        execution_mode="local",
         dataform_project_path="gs://default-bucket/path",
     )
 
@@ -1897,19 +1903,19 @@ def serverless_sql_action() -> DataprocOperatorActionModel:
         name="sql_batch_task",
         type="sql",
         region="us-central1",
-        engine=EngineModel(engineType="dataproc-serverless"),
+        engine=EngineModel(engine_type="dataproc-serverless"),
         params={"var1": "val1"},
         query=None,
         filename="gs://bucket/script.sql",
         config=DataprocCreateBatchOperatorConfigurationModel(
-            resourceProfile=ResourceProfile(
-                runtimeConfig={},
-                environmentConfig={},
+            resource_profile=ResourceProfile(
+                runtime_config={},
+                environment_config={},
             )
         ),
-        dependsOn=None,
-        executionTimeout=None,
-        triggerRule="all_success",
+        depends_on=None,
+        execution_timeout=None,
+        trigger_rule="all_success",
         labels={},
     )
 
@@ -1942,11 +1948,11 @@ def bq_operation_action() -> BqOperationActionModel:
         labels={"env": "dev"},
         config=BqOperationConfigurationModel(
             location="US",
-            destinationTable=None,
+            destination_table=None,
         ),
-        dependsOn=None,
-        executionTimeout=None,
-        triggerRule="all_success",
+        depends_on=None,
+        execution_timeout=None,
+        trigger_rule="all_success",
     )
 
 
@@ -2066,13 +2072,13 @@ def test_create_bq_operation_task_interpolates_inline_query_single_pass(
 def test_create_bq_operation_task_raises_on_invalid_destination_table(
     bq_operation_action, pipeline, sample_dag
 ):
-    """Tests RuntimeError raised when destinationTable is invalid."""
+    """Tests RuntimeError raised when destination_table is invalid."""
     action = replace(
         bq_operation_action,
         name="bq_invalid_dest",
         config=BqOperationConfigurationModel(
             location="US",
-            destinationTable="only_two.parts",
+            destination_table="only_two.parts",
         ),
     )
 
@@ -2151,7 +2157,7 @@ def test_bq_operator_rejects_malicious_rendered_destination_table_at_pre_execute
         query="SELECT 1",
         config=replace(
             bq_operation_action.config,
-            destinationTable="my-proj.{{ dag_run.conf.dataset }}.orders",
+            destination_table="my-proj.{{ dag_run.conf.dataset }}.orders",
         ),
     )
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
@@ -2176,7 +2182,7 @@ def test_bq_operator_allows_valid_rendered_destination_table_at_pre_execute(
         query="SELECT 1",
         config=replace(
             bq_operation_action.config,
-            destinationTable="my-proj.{{ dag_run.conf.dataset }}.orders",
+            destination_table="my-proj.{{ dag_run.conf.dataset }}.orders",
         ),
     )
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
@@ -2216,7 +2222,7 @@ def test_bq_operator_allows_valid_jinja_partition_decorator_at_pre_execute(
         query="SELECT 1",
         config=replace(
             bq_operation_action.config,
-            destinationTable="my-proj.my_ds.orders${{ ds_nodash }}",
+            destination_table="my-proj.my_ds.orders${{ ds_nodash }}",
         ),
     )
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
@@ -2256,7 +2262,7 @@ def test_bq_operator_rejects_malicious_jinja_partition_decorator_at_pre_execute(
         query="SELECT 1",
         config=replace(
             bq_operation_action.config,
-            destinationTable="my-proj.my_ds.orders${{ ds_nodash }}",
+            destination_table="my-proj.my_ds.orders${{ ds_nodash }}",
         ),
     )
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
@@ -2320,7 +2326,7 @@ def test_bq_operator_allows_valid_jinja_control_and_comment_destination_table(
         query="SELECT 1",
         config=replace(
             bq_operation_action.config,
-            destinationTable=f"my-proj.{dataset_expr}.orders",
+            destination_table=f"my-proj.{dataset_expr}.orders",
         ),
     )
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
@@ -2391,7 +2397,7 @@ def test_bq_operator_rejects_malicious_jinja_control_and_comment_destination_tab
         query="SELECT 1",
         config=replace(
             bq_operation_action.config,
-            destinationTable=f"my-proj.{dataset_expr}.orders",
+            destination_table=f"my-proj.{dataset_expr}.orders",
         ),
     )
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
@@ -2426,7 +2432,7 @@ def test_bq_operator_allows_templated_scoped_and_numeric_project(
         query="SELECT 1",
         config=replace(
             bq_operation_action.config,
-            destinationTable="{{ params.project }}.my_ds.orders",
+            destination_table="{{ params.project }}.my_ds.orders",
         ),
     )
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
@@ -2449,8 +2455,8 @@ def ephemeral_sql_action() -> DataprocOperatorActionModel:
         name="ephemeral_sql",
         type="sql",
         region="us-central1",
-        engine=EngineModel(engineType="dataproc-gce", clusterMode="ephemeral"),
-        depsBucket="my-deps-bucket",
+        engine=EngineModel(engine_type="dataproc-gce", cluster_mode="ephemeral"),
+        deps_bucket="my-deps-bucket",
         params={"p1": "v1"},
         query=None,
         filename="gs://bucket/query.sql",
@@ -2461,18 +2467,18 @@ def ephemeral_sql_action() -> DataprocOperatorActionModel:
             cluster_config={"master_config": {}},
             properties={"prop": "val"},
         ),
-        impersonationChain=None,
-        dependsOn=None,
-        triggerRule="all_success",
+        impersonation_chain=None,
+        depends_on=None,
+        trigger_rule="all_success",
         labels={},
-        executionTimeout=None,
+        execution_timeout=None,
     )
 
 
 def test_dataproc_ephemeral_task_sql_with_deps_bucket_and_filename(
     ephemeral_sql_action, sample_dag
 ):
-    """Tests ephemeral task configures depsBucket, params, and filename."""
+    """Tests ephemeral task configures deps_bucket, params, and filename."""
     dataproc_ephemeral_task(ephemeral_sql_action, dag=sample_dag)
 
     submit_task = sample_dag.get_task("ephemeral_sql.ephemeral_sql_submit_job")
@@ -2494,7 +2500,7 @@ def existing_cluster_sql_action() -> DataprocOperatorActionModel:
         name="existing_sql",
         type="sql",
         region="us-central1",
-        engine=EngineModel(engineType="dataproc-gce", clusterMode="existing"),
+        engine=EngineModel(engine_type="dataproc-gce", cluster_mode="existing"),
         params={"p1": "v1"},
         query=None,
         filename="gs://bucket/query.sql",
@@ -2503,11 +2509,11 @@ def existing_cluster_sql_action() -> DataprocOperatorActionModel:
             cluster_name="cluster",
             properties={"prop": "val"},
         ),
-        impersonationChain=None,
-        dependsOn=None,
-        triggerRule="all_success",
+        impersonation_chain=None,
+        depends_on=None,
+        trigger_rule="all_success",
         labels={},
-        executionTimeout=None,
+        execution_timeout=None,
     )
 
 
@@ -2555,7 +2561,7 @@ def test_dataproc_existing_cluster_pyspark_with_pyfiles(
         name="existing_pyspark",
         type="pyspark",
         filename="gs://bucket/main.py",
-        pyFiles=["gs://bucket/dep1.py"],
+        py_files=["gs://bucket/dep1.py"],
         params=None,
     )
 
@@ -2709,10 +2715,10 @@ def test_create_airflow_task_standard_operators(
         type="airflow_task",
         operator_class=operator_class,
         params=params,
-        triggerRule="all_done",
-        executionTimeout="120s",
-        dependsOn=[],
-        retryPolicy=None,
+        trigger_rule="all_done",
+        execution_timeout="120s",
+        depends_on=[],
+        retry_policy=None,
     )
 
     task = create_airflow_task(action, pipeline, sample_dag)
@@ -2734,10 +2740,10 @@ def test_create_airflow_task_with_retry_policy(sample_dag, pipeline):
         type="airflow_task",
         operator_class="airflow.operators.empty.EmptyOperator",
         params={},
-        triggerRule="all_done",
-        executionTimeout=None,
-        dependsOn=[],
-        retryPolicy=RetryPolicyModel(maxRetries=5, fixedDelay=FixedDelayStrategyModel(retryDelay="60s")),
+        trigger_rule="all_done",
+        execution_timeout=None,
+        depends_on=[],
+        retry_policy=RetryPolicyModel(max_retries=5, fixed_delay=FixedDelayStrategyModel(retry_delay="60s")),
     )
 
     task = create_airflow_task(action, pipeline, sample_dag)
@@ -2755,10 +2761,10 @@ def test_create_airflow_task_invalid_operator_class_raises(
         type="airflow_task",
         operator_class="airflow.operators.non_existent.FakeOperator",
         params={},
-        triggerRule="all_success",
-        executionTimeout=None,
-        dependsOn=[],
-        retryPolicy=None,
+        trigger_rule="all_success",
+        execution_timeout=None,
+        depends_on=[],
+        retry_policy=None,
     )
 
     with pytest.raises(
@@ -2775,12 +2781,12 @@ def test_create_airflow_task_invalid_operator_class_raises(
 def test_create_dataproc_operator_task_raises_on_unsupported_engine(
     existing_cluster_sql_action, pipeline, sample_dag
 ):
-    """Tests ValueError raised for unsupported Dataproc engineType."""
+    """Tests ValueError raised for unsupported Dataproc engine_type."""
     action = replace(
         existing_cluster_sql_action,
         name="bad_engine_action",
         type="notebook",
-        engine=EngineModel(engineType="unsupported-engine"),  # type: ignore
+        engine=EngineModel(engine_type="unsupported-engine"),  # type: ignore
     )
 
     with pytest.raises(ValueError, match="Unsupported notebook configuration"):
@@ -2789,31 +2795,31 @@ def test_create_dataproc_operator_task_raises_on_unsupported_engine(
 
 @pytest.fixture
 def bq_dts_action() -> DataIngestionActionModel:
-    """Returns a DataIngestionActionModel configured with runtimeParams."""
+    """Returns a DataIngestionActionModel configured with runtime_params."""
     return DataIngestionActionModel(
         name="dts_runtime_params",
         type="data_ingestion",
         config=BigQueryDtsSpecModel(
-            projectId="proj",
+            project_id="proj",
             location="US",
-            transferConfigId="cfg_123",
-            requestedRunTime=None,
-            requestedTimeRange=None,
-            runtimeParams={
+            transfer_config_id="cfg_123",
+            requested_run_time=None,
+            requested_time_range=None,
+            runtime_params={
                 "requested_run_time": "2026-01-01T00:00:00Z",
                 "requested_time_range": {"start_time": "2026-01-01T00:00:00Z"},
             },
         ),
-        dependsOn=None,
-        executionTimeout=None,
-        triggerRule="all_success",
+        depends_on=None,
+        execution_timeout=None,
+        trigger_rule="all_success",
     )
 
 
 def test_create_bq_dts_task_uses_runtime_params_fallback(
     bq_dts_action, pipeline, sample_dag
 ):
-    """Tests create_bq_dts_task reads run time and range from runtimeParams."""
+    """Tests create_bq_dts_task reads run time and range from runtime_params."""
     task_group = create_bq_dts_task(bq_dts_action, pipeline, dag=sample_dag)
 
     assert task_group.group_id == "dts_runtime_params"
@@ -2824,10 +2830,10 @@ def test_create_bq_dts_task_with_retry_policy(
 ):
     """Tests create_bq_dts_task applies RetryPolicyModel to start_task."""
     retry_policy = RetryPolicyModel(
-        maxRetries=2,
-        fixedDelay=FixedDelayStrategyModel(retryDelay="5m"),
+        max_retries=2,
+        fixed_delay=FixedDelayStrategyModel(retry_delay="5m"),
     )
-    action = replace(bq_dts_action, retryPolicy=retry_policy)
+    action = replace(bq_dts_action, retry_policy=retry_policy)
     start_task_id = f"{action.name}.{action.name}_start"
 
     task_group = create_bq_dts_task(action, pipeline, dag=sample_dag)
@@ -2864,9 +2870,9 @@ def vertex_batch_inference_action() -> AIActionModel:
             impersonation_chain=None,
         ),
         labels=None,
-        dependsOn=None,
-        executionTimeout=None,
-        triggerRule="all_success",
+        depends_on=None,
+        execution_timeout=None,
+        trigger_rule="all_success",
     )
 
 
@@ -2888,9 +2894,9 @@ def vertex_custom_job_action() -> AIActionModel:
         type="ai",
         provider="agent_platform",
         ai_action_type="create_and_run_custom_job",
-        executionTimeout="2h",
-        dependsOn=[],
-        triggerRule="all_success",
+        execution_timeout="2h",
+        depends_on=[],
+        trigger_rule="all_success",
         labels={"orchestration_pipeline": "true", "env": "prod"},
         config=AgentPlatformCreateAndRunCustomJobSpecModel(
             project_id="my-project",
@@ -2953,7 +2959,7 @@ def test_create_ai_task_vertex_create_and_run_custom_job_minimal(
     action = replace(
         vertex_custom_job_action,
         labels=None,
-        executionTimeout=None,
+        execution_timeout=None,
         config=AgentPlatformCreateAndRunCustomJobSpecModel(
             project_id="my-project",
             location="us-central1",
@@ -3029,7 +3035,7 @@ def test_create_bq_operation_task_defers_all_sql_params_until_pre_execute(
         bq_operation_action,
         query=raw_query,
         params={"my-project": "prod-proj", "dataset": ""},
-        dynamicBindings={"params.dataset": "outputs.step1.value.dataset"},
+        dynamic_bindings={"params.dataset": "outputs.step1.value.dataset"},
     )
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
     assert task.configuration["query"]["query"] == raw_query
@@ -3049,11 +3055,11 @@ def test_python_script_task_user_task_kwarg_does_not_shadow_ti_task(
         type="script",
         filename="mod.py",
         config=PythonScriptConfigurationModel(
-            pythonCallable="run", opKwargs={}
+            python_callable="run", op_kwargs={}
         ),
-        dependsOn=None,
-        executionTimeout=None,
-        triggerRule="all_success",
+        depends_on=None,
+        execution_timeout=None,
+        trigger_rule="all_success",
     )
     op = create_python_script_task(
         adapter_imports.get_python_operator, base_act, pipeline, sample_dag
@@ -3062,7 +3068,7 @@ def test_python_script_task_user_task_kwarg_does_not_shadow_ti_task(
     cloned = replace(
         base_act,
         config=PythonScriptConfigurationModel(
-            pythonCallable="run", opKwargs={"task": "etl", "ti": "usr_ti", "dyn": 7}
+            python_callable="run", op_kwargs={"task": "etl", "ti": "usr_ti", "dyn": 7}
         ),
     )
     live_task = MagicMock(_op_action_model=cloned)
@@ -3160,10 +3166,10 @@ def test_create_airflow_task_filters_protected_and_synthesizes_mro_placeholders(
             type="airflow_task",
             operator_class="_fake_custom_ops.ChildOp",
             params={"trigger_rule": "always", "task_id": "bad", "_secret": 1},
-            dynamicBindings={"params": "outputs.up.value"},
-            dependsOn=None,
-            executionTimeout=None,
-            triggerRule="all_success",
+            dynamic_bindings={"params": "outputs.up.value"},
+            depends_on=None,
+            execution_timeout=None,
+            trigger_rule="all_success",
         ),
         pipeline,
         sample_dag,
@@ -3188,16 +3194,16 @@ def test_create_airflow_task_filters_protected_and_synthesizes_mro_placeholders(
                 "handler": "",
                 "poll": "",
             },
-            dynamicBindings={
+            dynamic_bindings={
                 "params.payload": "outputs.up.value.p",
                 "params.count": "parameters.c",
                 "params.items": "parameters.i",
                 "params.handler": "parameters.h",
                 "params.poll": "parameters.poll",
             },
-            dependsOn=None,
-            executionTimeout=None,
-            triggerRule="all_success",
+            depends_on=None,
+            execution_timeout=None,
+            trigger_rule="all_success",
         ),
         pipeline,
         sample_dag,

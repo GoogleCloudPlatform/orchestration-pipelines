@@ -413,6 +413,8 @@ inference on Vertex AI via `AgentPlatform`.
     - `serving_container_image_uri` (string, **Required**): Container image URI
       used for model serving/prediction.
     - `description` (string, optional): Description of the model.
+    - `impersonation_chain` (`repeated string`, optional): Service account
+      impersonation chain for the model upload.
   - `batch_inference` (`AgentPlatformBatchInference`, `oneof type`):
     - `job_display_name` (string, **Required**): Display name for the batch
       prediction job in Vertex AI.

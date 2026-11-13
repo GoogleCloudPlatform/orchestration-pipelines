@@ -99,11 +99,11 @@ _OUTPUT_VALUE_REF_RE = re.compile(
 # that are preserved from `base_action` during runtime reconversion.
 _PRE_RESOLVED_STATIC_ACTION_ATTRS = (
     "filename",
-    "pyFiles",
+    "py_files",
     "archives",
     "source",
     "dataform_project_path",
-    "fetchOutputValue",
+    "fetch_output_value",
     "_v1_action_bytes",
 )
 _RESOURCE_PROFILE_PREFIXES = (
@@ -159,23 +159,23 @@ class ConverterV1ToInternal:
         exponential_backoff_model = None
         if strategy_name == "fixed_delay":
             fixed_delay_model = internal_actions.FixedDelayStrategyModel(
-                retryDelay=retry_policy_proto.fixed_delay.retry_delay
+                retry_delay=retry_policy_proto.fixed_delay.retry_delay
             )
         elif strategy_name == "exponential_backoff":
             eb = retry_policy_proto.exponential_backoff
             exponential_backoff_model = (
                 internal_actions.ExponentialBackoffStrategyModel(
-                    initialDelay=eb.initial_delay,
-                    maxDelay=eb.max_delay or None,
+                    initial_delay=eb.initial_delay,
+                    max_delay=eb.max_delay or None,
                     multiplier=eb.multiplier if eb.multiplier > 0 else 2.0,
-                    randomizeJitter=eb.randomize_jitter,
+                    randomize_jitter=eb.randomize_jitter,
                 )
             )
 
         return internal_actions.RetryPolicyModel(
-            maxRetries=retry_policy_proto.max_retries,
-            fixedDelay=fixed_delay_model,
-            exponentialBackoff=exponential_backoff_model,
+            max_retries=retry_policy_proto.max_retries,
+            fixed_delay=fixed_delay_model,
+            exponential_backoff=exponential_backoff_model,
         )
 
     def _convert_defaults_retry_policy(
@@ -188,9 +188,9 @@ class ConverterV1ToInternal:
                 return self._convert_retry_policy(defaults.retry_policy)
             if defaults.HasField("execution_config"):
                 return internal_actions.RetryPolicyModel(
-                    maxRetries=defaults.execution_config.retries,
-                    fixedDelay=internal_actions.FixedDelayStrategyModel(
-                        retryDelay="5m"
+                    max_retries=defaults.execution_config.retries,
+                    fixed_delay=internal_actions.FixedDelayStrategyModel(
+                        retry_delay="5m"
                     ),
                 )
         return None
@@ -232,16 +232,16 @@ class ConverterV1ToInternal:
         """Builds common ActionBaseModel keyword arguments."""
         return {
             "name": action.name,
-            "executionTimeout": (
+            "execution_timeout": (
                 execution_timeout
                 if execution_timeout is not None
                 else (action.execution_timeout or None)
             ),
-            "dependsOn": list(action.depends_on),
-            "triggerRule": self._convert_trigger_rule(action.trigger_rule),
-            "retryPolicy": self._convert_action_retry_policy(action, defaults),
-            "runIf": action.run_if or None,
-            "dynamicBindings": dict(action.dynamic_bindings) or None,
+            "depends_on": list(action.depends_on),
+            "trigger_rule": self._convert_trigger_rule(action.trigger_rule),
+            "retry_policy": self._convert_action_retry_policy(action, defaults),
+            "run_if": action.run_if or None,
+            "dynamic_bindings": dict(action.dynamic_bindings) or None,
         }
 
     def _convert_parameters(
@@ -451,10 +451,10 @@ class ConverterV1ToInternal:
                 )
 
         return internal_actions.ResourceProfile(
-            runtimeConfig=(
+            runtime_config=(
                 struct_to_dict(runtime_config._pb) if runtime_config else {}
             ),
-            environmentConfig=(
+            environment_config=(
                 struct_to_dict(environment_config._pb)
                 if environment_config
                 else {}
@@ -467,7 +467,7 @@ class ConverterV1ToInternal:
         """Converts Defaults protobuf to internal DefaultsModel."""
         retry_policy = self._convert_defaults_retry_policy(
             v1_defaults
-        ) or internal_actions.RetryPolicyModel(maxRetries=0)
+        ) or internal_actions.RetryPolicyModel(max_retries=0)
         return internal_pipeline.DefaultsModel(
             cloudDefault=internal_pipeline.CloudDefaultsModel(
                 project=v1_defaults.project_id, region=v1_defaults.location
@@ -577,8 +577,8 @@ class ConverterV1ToInternal:
 
         base_config = getattr(base_action, "config", None)
         reconverted_config = getattr(reconverted_model, "config", None)
-        preserved_config_attrs = ("requirementsPath",) + (
-            ("resourceProfile", "cluster_config")
+        preserved_config_attrs = ("requirements_path",) + (
+            ("resource_profile", "cluster_config")
             if reuse_parsed_resource_profile
             else ()
         )
@@ -626,7 +626,7 @@ class ConverterV1ToInternal:
             if isinstance(
                 internal_action, internal_actions.BqOperationActionModel
             ):
-                internal_action.fetchOutputValue = (
+                internal_action.fetch_output_value = (
                     internal_action.name in value_referenced
                 )
             internal_actions_list.append(internal_action)
@@ -786,11 +786,11 @@ class ConverterV1ToInternal:
                 type="python-virtual-env",
                 filename=self.file_manager.resolve_path(action.main_file_path),
                 config=internal_actions.PythonVirtualenvConfigurationModel(
-                    pythonCallable=action.python_callable,
-                    opKwargs=op_kwargs,
-                    requirementsPath=requirements_path,
+                    python_callable=action.python_callable,
+                    op_kwargs=op_kwargs,
+                    requirements_path=requirements_path,
                     requirements=requirements,
-                    systemSitePackages=env.system_site_packages,
+                    system_site_packages=env.system_site_packages,
                 ),
             )
         return internal_actions.PythonScriptActionModel(
@@ -798,8 +798,8 @@ class ConverterV1ToInternal:
             type="script",
             filename=self.file_manager.resolve_path(action.main_file_path),
             config=internal_actions.PythonScriptConfigurationModel(
-                pythonCallable=action.python_callable,
-                opKwargs=op_kwargs,
+                python_callable=action.python_callable,
+                op_kwargs=op_kwargs,
             ),
         )
 
@@ -824,7 +824,7 @@ class ConverterV1ToInternal:
                 region = config.location or defaults.location
                 impersonation_chain = list(config.impersonation_chain)
                 internal_engine = internal_actions.EngineModel(
-                    engineType="dataproc-gce", clusterMode="existing"
+                    engine_type="dataproc-gce", cluster_mode="existing"
                 )
                 internal_config = DataprocGceExistingClusterConfigurationModel(
                     cluster_name=config.cluster_name,
@@ -836,7 +836,7 @@ class ConverterV1ToInternal:
                 region = config.location or defaults.location
                 impersonation_chain = list(config.impersonation_chain)
                 internal_engine = internal_actions.EngineModel(
-                    engineType="dataproc-gce", clusterMode="ephemeral"
+                    engine_type="dataproc-gce", cluster_mode="ephemeral"
                 )
                 cluster_config = self._get_gce_cluster_config(
                     config.resource_profile
@@ -856,7 +856,7 @@ class ConverterV1ToInternal:
             region = serverless_engine.location or defaults.location
             impersonation_chain = list(serverless_engine.impersonation_chain)
             internal_engine = internal_actions.EngineModel(
-                engineType="dataproc-serverless"
+                engine_type="dataproc-serverless"
             )
             resource_profile = self._get_serverless_resource_profile(
                 serverless_engine.resource_profile
@@ -864,7 +864,7 @@ class ConverterV1ToInternal:
 
             internal_config = (
                 internal_actions.DataprocCreateBatchOperatorConfigurationModel(
-                    resourceProfile=resource_profile
+                    resource_profile=resource_profile
                 )
             )
         params = dict(action.params) if action.params else None
@@ -896,15 +896,15 @@ class ConverterV1ToInternal:
             **self._base_action_kwargs(action, defaults),
             type=action_type,
             filename=filename,
-            pyFiles=py_files,
+            py_files=py_files,
             query=None,
             region=region,
             labels=merged_labels,
             params=params,
-            impersonationChain=impersonation_chain,
+            impersonation_chain=impersonation_chain,
             archives=archives,
-            depsBucket=action.staging_bucket,
-            outputUriPrefix=output_uri_prefix,
+            deps_bucket=action.staging_bucket,
+            output_uri_prefix=output_uri_prefix,
             engine=internal_engine,
             config=internal_config,
         )
@@ -962,11 +962,11 @@ class ConverterV1ToInternal:
                 query=query,
                 filename=filename,
                 labels=merged_labels,
-                impersonationChain=list(bq_engine.impersonation_chain),
+                impersonation_chain=list(bq_engine.impersonation_chain),
                 params=params,
                 config=internal_actions.BqOperationConfigurationModel(
                     location=bq_engine.location or defaults.location,
-                    destinationTable=bq_engine.destination_table,
+                    destination_table=bq_engine.destination_table,
                 ),
             )
 
@@ -975,14 +975,14 @@ class ConverterV1ToInternal:
             region = config.location or defaults.location
             impersonation_chain = list(config.impersonation_chain)
             internal_engine = internal_actions.EngineModel(
-                engineType="dataproc-serverless"
+                engine_type="dataproc-serverless"
             )
             resource_profile = self._get_serverless_resource_profile(
                 config.resource_profile
             )
             internal_config = (
                 internal_actions.DataprocCreateBatchOperatorConfigurationModel(
-                    resourceProfile=resource_profile
+                    resource_profile=resource_profile
                 )
             )
 
@@ -993,7 +993,7 @@ class ConverterV1ToInternal:
                 query=query,
                 labels=merged_labels,
                 region=region,
-                impersonationChain=impersonation_chain,
+                impersonation_chain=impersonation_chain,
                 engine=internal_engine,
                 params=params,
                 config=internal_config,
@@ -1012,7 +1012,7 @@ class ConverterV1ToInternal:
                 region = config.location or defaults.location
                 impersonation_chain = list(config.impersonation_chain)
                 internal_engine = internal_actions.EngineModel(
-                    engineType="dataproc-gce", clusterMode="existing"
+                    engine_type="dataproc-gce", cluster_mode="existing"
                 )
                 internal_config = DataprocGceExistingClusterConfigurationModel(
                     cluster_name=config.cluster_name,
@@ -1024,7 +1024,7 @@ class ConverterV1ToInternal:
                 region = config.location or defaults.location
                 impersonation_chain = list(config.impersonation_chain)
                 internal_engine = internal_actions.EngineModel(
-                    engineType="dataproc-gce", clusterMode="ephemeral"
+                    engine_type="dataproc-gce", cluster_mode="ephemeral"
                 )
                 cluster_config = self._get_gce_cluster_config(
                     config.resource_profile
@@ -1047,7 +1047,7 @@ class ConverterV1ToInternal:
                 query=query,
                 labels=merged_labels,
                 region=region,
-                impersonationChain=impersonation_chain,
+                impersonation_chain=impersonation_chain,
                 engine=internal_engine,
                 params=params,
                 config=internal_config,
@@ -1144,7 +1144,7 @@ class ConverterV1ToInternal:
                     **base_kwargs,
                     type="dbt_pipeline",
                     engine="dbt",
-                    executionMode="local",
+                    execution_mode="local",
                     source=internal_actions.DbtLocalExecutionModel(
                         path=self.file_manager.resolve_path(
                             airflow_worker.project_directory_path
@@ -1168,7 +1168,7 @@ class ConverterV1ToInternal:
                 return internal_actions.DataformActionModel(
                     **base_kwargs,
                     type="dataform_pipeline",
-                    executionMode="local",
+                    execution_mode="local",
                     dataform_project_path=self.file_manager.resolve_to_gcs_uri(
                         airflow_worker.project_directory_path
                     ),
@@ -1200,8 +1200,8 @@ class ConverterV1ToInternal:
                 return internal_actions.DataformActionModel(
                     **base_kwargs,
                     type="dataform_pipeline",
-                    executionMode="service",
-                    dataformServiceConfig=internal_actions.DataformServiceModel(
+                    execution_mode="service",
+                    dataform_service_config=internal_actions.DataformServiceModel(
                         project_id=service.project_id or defaults.project_id,
                         region=service.location or defaults.location,
                         repository_id=service.repository_id,
@@ -1237,14 +1237,14 @@ class ConverterV1ToInternal:
                 impersonation_chain = list(dts_spec.impersonation_chain)
 
             spec_model = internal_actions.BigQueryDtsSpecModel(
-                transferConfigId=dts_spec.transfer_config_id,
-                runtimeParams=runtime_params,
-                requestedRunTime=(
+                transfer_config_id=dts_spec.transfer_config_id,
+                runtime_params=runtime_params,
+                requested_run_time=(
                     dts_spec.requested_run_time
                     if dts_spec.WhichOneof("time") == "requested_run_time"
                     else None
                 ),
-                requestedTimeRange=(
+                requested_time_range=(
                     {
                         "start_time": dts_spec.requested_time_range.start_time,
                         "end_time": dts_spec.requested_time_range.end_time,
@@ -1252,8 +1252,8 @@ class ConverterV1ToInternal:
                     if dts_spec.WhichOneof("time") == "requested_time_range"
                     else None
                 ),
-                impersonationChain=impersonation_chain,
-                projectId=dts_spec.project_id or defaults.project_id,
+                impersonation_chain=impersonation_chain,
+                project_id=dts_spec.project_id or defaults.project_id,
                 location=dts_spec.location or defaults.location,
             )
 
@@ -1330,6 +1330,10 @@ class ConverterV1ToInternal:
         agent_platform = action.agent_platform
         upload_spec = agent_platform.model_upload
 
+        impersonation_chain = None
+        if upload_spec.impersonation_chain:
+            impersonation_chain = list(upload_spec.impersonation_chain)
+
         spec_model = internal_actions.AgentPlatformModelUploadSpecModel(
             model_name=upload_spec.model_name,
             description=upload_spec.description or None,
@@ -1337,6 +1341,7 @@ class ConverterV1ToInternal:
             serving_container_image_uri=upload_spec.serving_container_image_uri,
             project_id=agent_platform.project_id or defaults.project_id,
             location=agent_platform.location or defaults.location,
+            impersonation_chain=impersonation_chain,
         )
 
         return internal_actions.AIActionModel(

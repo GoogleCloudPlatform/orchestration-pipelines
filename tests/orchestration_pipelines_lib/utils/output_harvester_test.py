@@ -219,7 +219,7 @@ def test_inject_dataproc_output_uri_serverless_and_gce(
     monkeypatch.setenv("GCS_BUCKET", "env-bkt")
     ctx = {"run_id": "r1", "ti": types.SimpleNamespace(try_number=1)}
     shared_props = {"spark.app.name": "demo"}
-    attrs = {"depsBucket": deps_bucket, "filename": filename}
+    attrs = {"deps_bucket": deps_bucket, "filename": filename}
     batch_op = _make_op(
         "pyspark",
         task_id="spark_task",
@@ -290,7 +290,7 @@ def test_extract_bigquery_output_respects_fetch_flag_and_empty_rows(
     )
     operator = _make_op(
         "operation",
-        action_attrs={"fetchOutputValue": fetch_value},
+        action_attrs={"fetch_output_value": fetch_value},
         project_id="proj",
         location="US",
         _op_engine="BIGQUERY",

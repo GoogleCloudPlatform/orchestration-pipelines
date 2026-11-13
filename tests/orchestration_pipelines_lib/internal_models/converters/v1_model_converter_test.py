@@ -299,9 +299,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertEqual(internal_action.pipeline_id, "target-pipeline")
         self.assertEqual(internal_action.wait_for_completion, True)
         self.assertEqual(internal_action.bundle_id, "bundle-id")
-        self.assertEqual(internal_action.executionTimeout, "120s")
-        self.assertEqual(internal_action.dependsOn, ["dep1"])
-        self.assertEqual(internal_action.triggerRule, "all_done")
+        self.assertEqual(internal_action.execution_timeout, "120s")
+        self.assertEqual(internal_action.depends_on, ["dep1"])
+        self.assertEqual(internal_action.trigger_rule, "all_done")
 
     def test_convert_python_action_script(self):
         """Tests conversion of a simple Python script action."""
@@ -315,7 +315,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
                               internal_actions.PythonScriptActionModel)
         self.assertEqual(internal_script.name, "py-script")
         self.assertEqual(internal_script.filename, "resolved/s.py")
-        self.assertEqual(internal_script.dependsOn, ["dep1"])
+        self.assertEqual(internal_script.depends_on, ["dep1"])
 
     def test_convert_python_action_virtualenv_inline_reqs(self):
         """Tests conversion of a Python venv action with inline requirements."""
@@ -344,8 +344,8 @@ class TestConverterV1ToInternal(unittest.TestCase):
                               internal_actions.PythonVirtualenvActionModel)
         self.assertEqual(internal_venv.filename, "resolved/v.py")
         self.assertEqual(internal_venv.config.requirements, ["lib==1.0"])
-        self.assertTrue(internal_venv.config.systemSitePackages)
-        self.assertEqual(internal_venv.config.opKwargs, {
+        self.assertTrue(internal_venv.config.system_site_packages)
+        self.assertEqual(internal_venv.config.op_kwargs, {
             "someKey": "value",
             "nestedDict": {
                 "anotherKey": 1
@@ -367,7 +367,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertIsInstance(internal_venv_path,
                               internal_actions.PythonVirtualenvActionModel)
         self.assertEqual(internal_venv_path.filename, "resolved/v.py")
-        self.assertEqual(internal_venv_path.config.requirementsPath,
+        self.assertEqual(internal_venv_path.config.requirements_path,
                          "path/to/reqs.txt")
 
     def test_convert_dataproc_gce_existing_cluster_action(self):
@@ -392,9 +392,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertEqual(
             internal_gce_existing.filename, "gs://bucket/resolved/main.py"
         )
-        self.assertEqual(internal_gce_existing.engine.engineType,
+        self.assertEqual(internal_gce_existing.engine.engine_type,
                          "dataproc-gce")
-        self.assertEqual(internal_gce_existing.engine.clusterMode, "existing")
+        self.assertEqual(internal_gce_existing.engine.cluster_mode, "existing")
         self.assertEqual(internal_gce_existing.config.cluster_name,
                          "my-cluster")
         self.assertEqual(internal_gce_existing.region, "us-west1")
@@ -402,9 +402,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
                          "action-project")
         self.assertEqual(internal_gce_existing.config.properties,
                          {"propA": "valA"})
-        self.assertEqual(internal_gce_existing.impersonationChain,
+        self.assertEqual(internal_gce_existing.impersonation_chain,
                          ["sa@impersonate.com"])
-        self.assertEqual(internal_gce_existing.executionTimeout, "3600s")
+        self.assertEqual(internal_gce_existing.execution_timeout, "3600s")
         self.assertEqual(internal_gce_existing.params, {"param1": "value1"})
         self.assertEqual(internal_gce_existing.labels, self.labels)
 
@@ -458,7 +458,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
             internal_gce_eph.filename, "gs://bucket/resolved/main.ipynb"
         )
         self.assertEqual(internal_gce_eph.type, "notebook")
-        self.assertEqual(internal_gce_eph.engine.clusterMode, "ephemeral")
+        self.assertEqual(internal_gce_eph.engine.cluster_mode, "ephemeral")
         self.assertEqual(internal_gce_eph.config.cluster_name, "temp-cluster")
         self.assertEqual(internal_gce_eph.region, "us-west1")
         self.assertEqual(internal_gce_eph.config.project_id, "proj")
@@ -614,19 +614,19 @@ class TestConverterV1ToInternal(unittest.TestCase):
             internal_serverless_inline.filename,
             "gs://bucket/resolved/main.py",
         )
-        self.assertEqual(internal_serverless_inline.engine.engineType,
+        self.assertEqual(internal_serverless_inline.engine.engine_type,
                          "dataproc-serverless")
         self.assertEqual(internal_serverless_inline.region, "us-west1")
         self.assertEqual(
-            internal_serverless_inline.config.resourceProfile.runtimeConfig, {
+            internal_serverless_inline.config.resource_profile.runtime_config, {
                 "version": "2.1",
                 "properties": {
                     "spark.executor.instances": "2"
                 }
             })
         self.assertEqual(
-            internal_serverless_inline.config.resourceProfile.
-            environmentConfig,
+            internal_serverless_inline.config.resource_profile.
+            environment_config,
             {"execution_config": {
                 "subnetwork_uri": "some-uri"
             }})
@@ -679,14 +679,14 @@ class TestConverterV1ToInternal(unittest.TestCase):
             internal_serverless_path.filename, "gs://bucket/resolved/main.py"
         )
         self.assertEqual(
-            internal_serverless_path.config.resourceProfile.runtimeConfig, {
+            internal_serverless_path.config.resource_profile.runtime_config, {
                 "version": "2.2",
                 "properties": {
                     "spark.some.prop": "value"
                 }
             })
         self.assertEqual(
-            internal_serverless_path.config.resourceProfile.environmentConfig,
+            internal_serverless_path.config.resource_profile.environment_config,
             {"execution_config": {
                 "subnetwork_uri": "some-uri"
             }})
@@ -753,10 +753,10 @@ class TestConverterV1ToInternal(unittest.TestCase):
                 "subnetwork_uri": "override-uri",
             }
         }
-        self.assertEqual(internal_action.config.resourceProfile.runtimeConfig,
+        self.assertEqual(internal_action.config.resource_profile.runtime_config,
                          expected_runtime)
         self.assertEqual(
-            internal_action.config.resourceProfile.environmentConfig,
+            internal_action.config.resource_profile.environment_config,
             expected_env)
         self.assertEqual(internal_action.labels, self.labels)
 
@@ -795,7 +795,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
                 "overridden": "true"
             }
         }
-        self.assertEqual(internal_action.config.resourceProfile.runtimeConfig,
+        self.assertEqual(internal_action.config.resource_profile.runtime_config,
                          expected_runtime)
         self.assertEqual(internal_action.labels, self.labels)
 
@@ -822,7 +822,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
             internal_action.filename, "gs://bucket/resolved/main.py"
         )
         self.assertEqual(
-            internal_action.pyFiles,
+            internal_action.py_files,
             [
                 "gs://bucket/resolved/scripts/helper.py",
                 "gs://bucket/resolved/lib/common.py",
@@ -897,7 +897,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
                 "gs://bucket/resolved/archives/conda.tar.gz#environment",
             ],
         )
-        self.assertIsNone(internal_action.outputUriPrefix)
+        self.assertIsNone(internal_action.output_uri_prefix)
 
     def test_convert_dataproc_notebook_action_with_output_uri_prefix(self):
         """Tests converting a Dataproc notebook action with output_uri_prefix."""
@@ -920,7 +920,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
 
         self.assertEqual(
-            internal_action.outputUriPrefix,
+            internal_action.output_uri_prefix,
             "gs://custom-bucket/notebooks/archive/",
         )
 
@@ -1010,8 +1010,8 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertEqual(internal_bq_inline.query, "SELECT 1")
         self.assertIsNone(internal_bq_inline.filename)
         self.assertEqual(internal_bq_inline.config.location, "US")
-        self.assertEqual(internal_bq_inline.config.destinationTable, "p.d.t")
-        self.assertEqual(internal_bq_inline.executionTimeout, "1h")
+        self.assertEqual(internal_bq_inline.config.destination_table, "p.d.t")
+        self.assertEqual(internal_bq_inline.execution_timeout, "1h")
         self.assertEqual(internal_bq_inline.labels, self.labels)
 
     def test_convert_sql_action_bq_with_defaults(self):
@@ -1066,13 +1066,13 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertEqual(internal_dp_sql_inline.type, "sql")
         self.assertEqual(internal_dp_sql_inline.query, "SELECT 1")
         self.assertIsNone(internal_dp_sql_inline.filename)
-        self.assertEqual(internal_dp_sql_inline.engine.engineType,
+        self.assertEqual(internal_dp_sql_inline.engine.engine_type,
                          "dataproc-serverless")
         self.assertEqual(internal_dp_sql_inline.region, "us-west1")
-        self.assertEqual(internal_dp_sql_inline.impersonationChain,
+        self.assertEqual(internal_dp_sql_inline.impersonation_chain,
                          ["sa@impersonate.com"])
         self.assertEqual(
-            internal_dp_sql_inline.config.resourceProfile.runtimeConfig,
+            internal_dp_sql_inline.config.resource_profile.runtime_config,
             {"version": "2.1"})
         self.assertEqual(internal_dp_sql_inline.labels, self.labels)
         self.assertEqual(
@@ -1102,8 +1102,8 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertEqual(internal_dp_sql.name, "dp-gce-existing-sql")
         self.assertEqual(internal_dp_sql.type, "sql")
         self.assertEqual(internal_dp_sql.query, "SELECT 1")
-        self.assertEqual(internal_dp_sql.engine.engineType, "dataproc-gce")
-        self.assertEqual(internal_dp_sql.engine.clusterMode, "existing")
+        self.assertEqual(internal_dp_sql.engine.engine_type, "dataproc-gce")
+        self.assertEqual(internal_dp_sql.engine.cluster_mode, "existing")
         self.assertEqual(internal_dp_sql.region, "us-central1")
         self.assertEqual(internal_dp_sql.config.cluster_name, "my-cluster")
 
@@ -1137,8 +1137,8 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertEqual(internal_dp_sql.name, "dp-gce-eph-sql")
         self.assertEqual(internal_dp_sql.type, "sql")
         self.assertEqual(internal_dp_sql.query, "SELECT 1")
-        self.assertEqual(internal_dp_sql.engine.engineType, "dataproc-gce")
-        self.assertEqual(internal_dp_sql.engine.clusterMode, "ephemeral")
+        self.assertEqual(internal_dp_sql.engine.engine_type, "dataproc-gce")
+        self.assertEqual(internal_dp_sql.engine.cluster_mode, "ephemeral")
         self.assertEqual(internal_dp_sql.region, "us-central1")
         self.assertEqual(internal_dp_sql.config.cluster_name, "temp-cluster")
         self.assertEqual(internal_dp_sql.config.cluster_config, {"config_bucket": "some-bucket"})
@@ -1424,7 +1424,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
             dataform_local_action, self.defaults)
         self.assertIsInstance(internal_df_local,
                               internal_actions.DataformActionModel)
-        self.assertEqual(internal_df_local.executionMode, "local")
+        self.assertEqual(internal_df_local.execution_mode, "local")
         self.assertEqual(internal_df_local.dataform_project_path,
                          "gs://bucket/resolved/dataform/project")
         self.assertEqual(internal_df_local.params, {"var1": "value1"})
@@ -1452,12 +1452,12 @@ class TestConverterV1ToInternal(unittest.TestCase):
             dataform_service_action, self.defaults)
         self.assertIsInstance(internal_df_service,
                               internal_actions.DataformActionModel)
-        self.assertEqual(internal_df_service.executionMode, "service")
-        self.assertEqual(internal_df_service.dataformServiceConfig.project_id,
+        self.assertEqual(internal_df_service.execution_mode, "service")
+        self.assertEqual(internal_df_service.dataform_service_config.project_id,
                          "p")
-        self.assertEqual(internal_df_service.dataformServiceConfig.region, "r")
+        self.assertEqual(internal_df_service.dataform_service_config.region, "r")
         self.assertEqual(
-            internal_df_service.dataformServiceConfig.workflow_invocation, {
+            internal_df_service.dataform_service_config.workflow_invocation, {
                 "compilation_result": "some-compilation-result",
                 "invocation_config": {
                     "included_tags": ["daily"]
@@ -1486,7 +1486,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
         internal_df_service_defaults = (
             self.converter._convert_pipeline_action(dataform_service_defaults,
                                                     self.defaults))
-        df_config = internal_df_service_defaults.dataformServiceConfig
+        df_config = internal_df_service_defaults.dataform_service_config
         self.assertEqual(df_config.project_id, "default-project")
         self.assertEqual(df_config.region, "default-location")
 
@@ -1531,13 +1531,13 @@ class TestConverterV1ToInternal(unittest.TestCase):
 
         self.assertEqual(internal_model.name, "my-airflow-task")
         self.assertEqual(internal_model.type, "airflow_task")
-        self.assertEqual(internal_model.dependsOn, ["task_a"])
-        self.assertEqual(internal_model.triggerRule, "all_done")
+        self.assertEqual(internal_model.depends_on, ["task_a"])
+        self.assertEqual(internal_model.trigger_rule, "all_done")
         self.assertEqual(
             internal_model.operator_class, "airflow.operators.bash.BashOperator"
         )
         self.assertEqual(internal_model.params, {"bash_command": "echo hello"})
-        self.assertEqual(internal_model.retryPolicy.maxRetries, 3)
+        self.assertEqual(internal_model.retry_policy.max_retries, 3)
 
     def test_convert_pipeline_action_unknown_framework(self):
         """Tests that an unknown pipeline framework raises a TypeError."""
@@ -1588,19 +1588,19 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         self.assertEqual(internal_dts.name, "test-dts")
         self.assertEqual(internal_dts.type, "data_ingestion")
-        self.assertEqual(internal_dts.executionTimeout, "600s")
-        self.assertEqual(internal_dts.dependsOn, ["dep1"])
-        self.assertEqual(internal_dts.config.projectId, "proj")
+        self.assertEqual(internal_dts.execution_timeout, "600s")
+        self.assertEqual(internal_dts.depends_on, ["dep1"])
+        self.assertEqual(internal_dts.config.project_id, "proj")
         self.assertEqual(internal_dts.config.location, "loc")
-        self.assertEqual(internal_dts.config.transferConfigId, "config-123")
+        self.assertEqual(internal_dts.config.transfer_config_id, "config-123")
         self.assertEqual(
-            internal_dts.config.impersonationChain, ["sa@impersonate.com"]
+            internal_dts.config.impersonation_chain, ["sa@impersonate.com"]
         )
-        self.assertIsNone(internal_dts.config.runtimeParams)
+        self.assertIsNone(internal_dts.config.runtime_params)
         self.assertEqual(
-            internal_dts.config.requestedRunTime, "2026-06-23T00:00:00Z"
+            internal_dts.config.requested_run_time, "2026-06-23T00:00:00Z"
         )
-        self.assertIsNone(internal_dts.config.requestedTimeRange)
+        self.assertIsNone(internal_dts.config.requested_time_range)
         self.assertEqual(internal_dts.labels, self.labels)
 
     def test_convert_data_ingestion_action_with_time_range(self):
@@ -1617,9 +1617,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
             data_ingestion_action, self.defaults, self.labels
         )
 
-        self.assertIsNone(internal_dts.config.requestedRunTime)
+        self.assertIsNone(internal_dts.config.requested_run_time)
         self.assertEqual(
-            internal_dts.config.requestedTimeRange, 
+            internal_dts.config.requested_time_range, 
             {
                 "start_time": "2026-06-20T00:00:00Z",
                 "end_time": "2026-06-21T00:00:00Z"
@@ -1638,10 +1638,10 @@ class TestConverterV1ToInternal(unittest.TestCase):
             data_ingestion_action, self.defaults, self.labels
         )
 
-        self.assertEqual(internal_dts.config.projectId, "default-project")
+        self.assertEqual(internal_dts.config.project_id, "default-project")
         self.assertEqual(internal_dts.config.location, "default-location")
-        self.assertIsNone(internal_dts.config.runtimeParams)
-        self.assertIsNone(internal_dts.config.impersonationChain)
+        self.assertIsNone(internal_dts.config.runtime_params)
+        self.assertIsNone(internal_dts.config.impersonation_chain)
 
     def test_convert_data_ingestion_action_missing_transfer_config(self):
         """Tests that missing transfer_config raises ValueError."""
@@ -1696,6 +1696,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
         spec.serving_container_image_uri = (
             "us-docker.pkg.dev/vertex-ai/prediction/sklearn-cpu.1-4:latest"
         )
+        spec.impersonation_chain.append(
+            "sa@custom-project.iam.gserviceaccount.com"
+        )
         ai_action.agent_platform.project_id = "custom-project"
         ai_action.agent_platform.location = "us-central1"
         ai_action.labels["custom_key"] = "custom_value"
@@ -1708,9 +1711,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertEqual(internal_ai.type, "ai")
         self.assertEqual(internal_ai.provider, "agent_platform")
         self.assertEqual(internal_ai.ai_action_type, "model_upload")
-        self.assertEqual(internal_ai.executionTimeout, "300s")
-        self.assertEqual(internal_ai.dependsOn, ["prev-task"])
-        self.assertEqual(internal_ai.triggerRule, "all_success")
+        self.assertEqual(internal_ai.execution_timeout, "300s")
+        self.assertEqual(internal_ai.depends_on, ["prev-task"])
+        self.assertEqual(internal_ai.trigger_rule, "all_success")
         expected_labels = dict(self.labels)
         expected_labels["custom_key"] = "custom_value"
         self.assertEqual(internal_ai.labels, expected_labels)
@@ -1727,6 +1730,10 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         self.assertEqual(config.project_id, "custom-project")
         self.assertEqual(config.location, "us-central1")
+        self.assertEqual(
+            config.impersonation_chain,
+            ["sa@custom-project.iam.gserviceaccount.com"],
+        )
 
     def test_convert_ai_action_vertex_upload_model_defaults(self):
         """Tests converting AIAction with fallback to defaults for project and location."""
@@ -1748,6 +1755,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
             internal_ai.config.serving_container_image_uri, "gcr.io/test/image"
         )
         self.assertIsNone(internal_ai.config.description)
+        self.assertIsNone(internal_ai.config.impersonation_chain)
 
     def test_convert_ai_action_vertex_batch_inference(self):
         """Tests converting AIAction with Vertex AI batch_inference config."""
@@ -1779,9 +1787,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertEqual(internal_ai.type, "ai")
         self.assertEqual(internal_ai.provider, "agent_platform")
         self.assertEqual(internal_ai.ai_action_type, "batch_inference")
-        self.assertEqual(internal_ai.executionTimeout, "1200s")
-        self.assertEqual(internal_ai.dependsOn, ["model-upload-task"])
-        self.assertEqual(internal_ai.triggerRule, "all_success")
+        self.assertEqual(internal_ai.execution_timeout, "1200s")
+        self.assertEqual(internal_ai.depends_on, ["model-upload-task"])
+        self.assertEqual(internal_ai.trigger_rule, "all_success")
         expected_labels = dict(self.labels)
         expected_labels["env"] = "staging"
         self.assertEqual(internal_ai.labels, expected_labels)
@@ -1881,9 +1889,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         model = self.converter._convert_retry_policy(proto)
         self.assertIsNotNone(model)
-        self.assertEqual(model.maxRetries, 3)
-        self.assertIsNotNone(model.fixedDelay)
-        self.assertEqual(model.fixedDelay.retryDelay, "2m")
+        self.assertEqual(model.max_retries, 3)
+        self.assertIsNotNone(model.fixed_delay)
+        self.assertEqual(model.fixed_delay.retry_delay, "2m")
 
     def test_convert_retry_policy_without_strategy(self):
         """Tests converting a RetryPolicy without any strategy set."""
@@ -1892,8 +1900,8 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         model = self.converter._convert_retry_policy(proto)
         self.assertIsNotNone(model)
-        self.assertEqual(model.maxRetries, 2)
-        self.assertIsNone(model.fixedDelay)
+        self.assertEqual(model.max_retries, 2)
+        self.assertIsNone(model.fixed_delay)
 
     def test_convert_retry_policy_none_or_empty(self):
         """Tests converting None or empty RetryPolicy returns None."""
@@ -1915,13 +1923,13 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         model = self.converter._convert_retry_policy(proto)
         self.assertIsNotNone(model)
-        self.assertEqual(model.maxRetries, 4)
-        self.assertIsNone(model.fixedDelay)
-        self.assertIsNotNone(model.exponentialBackoff)
-        self.assertEqual(model.exponentialBackoff.initialDelay, "15s")
-        self.assertEqual(model.exponentialBackoff.maxDelay, "10m")
-        self.assertEqual(model.exponentialBackoff.multiplier, 1.5)
-        self.assertTrue(model.exponentialBackoff.randomizeJitter)
+        self.assertEqual(model.max_retries, 4)
+        self.assertIsNone(model.fixed_delay)
+        self.assertIsNotNone(model.exponential_backoff)
+        self.assertEqual(model.exponential_backoff.initial_delay, "15s")
+        self.assertEqual(model.exponential_backoff.max_delay, "10m")
+        self.assertEqual(model.exponential_backoff.multiplier, 1.5)
+        self.assertTrue(model.exponential_backoff.randomize_jitter)
 
     def test_convert_retry_policy_exponential_backoff_defaults(self):
         """Tests converting ExponentialBackoffStrategy defaults multiplier to 2.0."""
@@ -1933,11 +1941,11 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         model = self.converter._convert_retry_policy(proto)
         self.assertIsNotNone(model)
-        self.assertIsNotNone(model.exponentialBackoff)
-        self.assertEqual(model.exponentialBackoff.initialDelay, "10s")
-        self.assertIsNone(model.exponentialBackoff.maxDelay)
-        self.assertEqual(model.exponentialBackoff.multiplier, 2.0)
-        self.assertFalse(model.exponentialBackoff.randomizeJitter)
+        self.assertIsNotNone(model.exponential_backoff)
+        self.assertEqual(model.exponential_backoff.initial_delay, "10s")
+        self.assertIsNone(model.exponential_backoff.max_delay)
+        self.assertEqual(model.exponential_backoff.multiplier, 2.0)
+        self.assertFalse(model.exponential_backoff.randomize_jitter)
 
     def test_convert_defaults_with_retry_policy(self):
         """Tests that defaults.retry_policy is converted."""
@@ -1956,9 +1964,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         internal = self.converter.convert_to_internal_model(pipeline_proto)
         self.assertIsNotNone(internal.defaults.retryPolicy)
-        self.assertEqual(internal.defaults.retryPolicy.maxRetries, 4)
+        self.assertEqual(internal.defaults.retryPolicy.max_retries, 4)
         self.assertEqual(
-            internal.defaults.retryPolicy.fixedDelay.retryDelay, "10m"
+            internal.defaults.retryPolicy.fixed_delay.retry_delay, "10m"
         )
         self.assertIsNone(internal.defaults.executionConfigDefault)
 
@@ -1976,10 +1984,10 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         internal = self.converter.convert_to_internal_model(pipeline_proto)
         self.assertIsNotNone(internal.defaults.retryPolicy)
-        self.assertEqual(internal.defaults.retryPolicy.maxRetries, 3)
-        self.assertIsNotNone(internal.defaults.retryPolicy.fixedDelay)
+        self.assertEqual(internal.defaults.retryPolicy.max_retries, 3)
+        self.assertIsNotNone(internal.defaults.retryPolicy.fixed_delay)
         self.assertEqual(
-            internal.defaults.retryPolicy.fixedDelay.retryDelay, "5m"
+            internal.defaults.retryPolicy.fixed_delay.retry_delay, "5m"
         )
         self.assertIsNone(internal.defaults.executionConfigDefault)
 
@@ -1996,12 +2004,12 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         internal = self.converter.convert_to_internal_model(pipeline_proto)
         self.assertIsNotNone(internal.defaults.retryPolicy)
-        self.assertEqual(internal.defaults.retryPolicy.maxRetries, 0)
-        self.assertIsNone(internal.defaults.retryPolicy.fixedDelay)
+        self.assertEqual(internal.defaults.retryPolicy.max_retries, 0)
+        self.assertIsNone(internal.defaults.retryPolicy.fixed_delay)
         self.assertIsNone(internal.defaults.executionConfigDefault)
 
     def test_convert_action_with_retry_policy(self):
-        """Tests that per-action retryPolicy is properly converted."""
+        """Tests that per-action retry_policy is properly converted."""
         action_proto = v1_protos.Action()
         action_proto.python.name = "retry-python"
         action_proto.python.main_file_path = "script.py"
@@ -2016,10 +2024,10 @@ class TestConverterV1ToInternal(unittest.TestCase):
         internal_action = self.converter.convert_action(
             action_proto, self.defaults, self.labels
         )
-        self.assertIsNotNone(internal_action.retryPolicy)
-        self.assertEqual(internal_action.retryPolicy.maxRetries, 5)
+        self.assertIsNotNone(internal_action.retry_policy)
+        self.assertEqual(internal_action.retry_policy.max_retries, 5)
         self.assertEqual(
-            internal_action.retryPolicy.fixedDelay.retryDelay, "45s"
+            internal_action.retry_policy.fixed_delay.retry_delay, "45s"
         )
 
     def test_convert_defaults_both_retry_policy_and_execution_config_prefers_retry_policy(
@@ -2042,9 +2050,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         internal = self.converter.convert_to_internal_model(pipeline_proto)
         self.assertIsNotNone(internal.defaults.retryPolicy)
-        self.assertEqual(internal.defaults.retryPolicy.maxRetries, 2)
+        self.assertEqual(internal.defaults.retryPolicy.max_retries, 2)
         self.assertEqual(
-            internal.defaults.retryPolicy.fixedDelay.retryDelay, "1m"
+            internal.defaults.retryPolicy.fixed_delay.retry_delay, "1m"
         )
         self.assertIsNone(internal.defaults.executionConfigDefault)
 
@@ -2067,10 +2075,10 @@ class TestConverterV1ToInternal(unittest.TestCase):
         internal_action = self.converter.convert_action(
             action_proto, defaults, self.labels
         )
-        self.assertIsNotNone(internal_action.retryPolicy)
-        self.assertEqual(internal_action.retryPolicy.maxRetries, 3)
+        self.assertIsNotNone(internal_action.retry_policy)
+        self.assertEqual(internal_action.retry_policy.max_retries, 3)
         self.assertEqual(
-            internal_action.retryPolicy.fixedDelay.retryDelay, "10s"
+            internal_action.retry_policy.fixed_delay.retry_delay, "10s"
         )
 
     def test_convert_action_inherits_defaults_exponential_backoff(self):
@@ -2097,14 +2105,14 @@ class TestConverterV1ToInternal(unittest.TestCase):
         internal_action = self.converter.convert_action(
             action_proto, defaults, self.labels
         )
-        self.assertIsNotNone(internal_action.retryPolicy)
-        self.assertEqual(internal_action.retryPolicy.maxRetries, 4)
-        eb = internal_action.retryPolicy.exponentialBackoff
+        self.assertIsNotNone(internal_action.retry_policy)
+        self.assertEqual(internal_action.retry_policy.max_retries, 4)
+        eb = internal_action.retry_policy.exponential_backoff
         self.assertIsNotNone(eb)
-        self.assertEqual(eb.initialDelay, "2s")
-        self.assertEqual(eb.maxDelay, "1m")
+        self.assertEqual(eb.initial_delay, "2s")
+        self.assertEqual(eb.max_delay, "1m")
         self.assertEqual(eb.multiplier, 1.5)
-        self.assertTrue(eb.randomizeJitter)
+        self.assertTrue(eb.randomize_jitter)
 
     def test_convert_action_overrides_defaults_retry_policy(self):
         """Tests that action-level retry policy overrides pipeline defaults."""
@@ -2131,10 +2139,10 @@ class TestConverterV1ToInternal(unittest.TestCase):
         internal_action = self.converter.convert_action(
             action_proto, defaults, self.labels
         )
-        self.assertIsNotNone(internal_action.retryPolicy)
-        self.assertEqual(internal_action.retryPolicy.maxRetries, 7)
+        self.assertIsNotNone(internal_action.retry_policy)
+        self.assertEqual(internal_action.retry_policy.max_retries, 7)
         self.assertEqual(
-            internal_action.retryPolicy.fixedDelay.retryDelay, "15s"
+            internal_action.retry_policy.fixed_delay.retry_delay, "15s"
         )
 
     def test_convert_action_inherits_defaults_execution_config(self):
@@ -2153,14 +2161,14 @@ class TestConverterV1ToInternal(unittest.TestCase):
         internal_action = self.converter.convert_action(
             action_proto, defaults, self.labels
         )
-        self.assertIsNotNone(internal_action.retryPolicy)
-        self.assertEqual(internal_action.retryPolicy.maxRetries, 5)
+        self.assertIsNotNone(internal_action.retry_policy)
+        self.assertEqual(internal_action.retry_policy.max_retries, 5)
         self.assertEqual(
-            internal_action.retryPolicy.fixedDelay.retryDelay, "5m"
+            internal_action.retry_policy.fixed_delay.retry_delay, "5m"
         )
 
     def test_convert_action_no_retry_policy_and_no_defaults(self):
-        """Tests that action retryPolicy is None when neither defines it."""
+        """Tests that action retry_policy is None when neither defines it."""
         defaults = v1_protos.Defaults(
             project_id="test-project",
             location="us-central1",
@@ -2174,7 +2182,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
         internal_action = self.converter.convert_action(
             action_proto, defaults, self.labels
         )
-        self.assertIsNone(internal_action.retryPolicy)
+        self.assertIsNone(internal_action.retry_policy)
 
     def test_convert_to_internal_model_retry_policy_hierarchy(self):
         """Tests retry policy hierarchy in full pipeline conversion."""
@@ -2216,16 +2224,16 @@ class TestConverterV1ToInternal(unittest.TestCase):
         internal = self.converter.convert_to_internal_model(pipeline_proto)
         self.assertEqual(len(internal.actions), 2)
         # First action inherits defaults
-        self.assertIsNotNone(internal.actions[0].retryPolicy)
-        self.assertEqual(internal.actions[0].retryPolicy.maxRetries, 2)
+        self.assertIsNotNone(internal.actions[0].retry_policy)
+        self.assertEqual(internal.actions[0].retry_policy.max_retries, 2)
         self.assertEqual(
-            internal.actions[0].retryPolicy.fixedDelay.retryDelay, "30s"
+            internal.actions[0].retry_policy.fixed_delay.retry_delay, "30s"
         )
         # Second action overrides defaults
-        self.assertIsNotNone(internal.actions[1].retryPolicy)
-        self.assertEqual(internal.actions[1].retryPolicy.maxRetries, 6)
+        self.assertIsNotNone(internal.actions[1].retry_policy)
+        self.assertEqual(internal.actions[1].retry_policy.max_retries, 6)
         self.assertEqual(
-            internal.actions[1].retryPolicy.fixedDelay.retryDelay, "5s"
+            internal.actions[1].retry_policy.fixed_delay.retry_delay, "5s"
         )
 
 
@@ -2298,9 +2306,9 @@ def test_convert_ai_action_vertex_create_and_run_custom_job(
     assert internal_ai.type == "ai"
     assert internal_ai.provider == "agent_platform"
     assert internal_ai.ai_action_type == "create_and_run_custom_job"
-    assert internal_ai.executionTimeout == "2h"
-    assert internal_ai.dependsOn == ["upstream-task"]
-    assert internal_ai.triggerRule == "all_success"
+    assert internal_ai.execution_timeout == "2h"
+    assert internal_ai.depends_on == ["upstream-task"]
+    assert internal_ai.trigger_rule == "all_success"
     assert internal_ai.labels == {
         "orchestration_pipeline": "true",
         "env": "prod",
@@ -2358,7 +2366,7 @@ def test_convert_ai_action_vertex_create_and_run_custom_job_defaults(
     assert internal_ai.config.project_id == "default-project"
     assert internal_ai.config.location == "default-location"
     assert internal_ai.config.impersonation_chain is None
-    assert internal_ai.executionTimeout == "1h"
+    assert internal_ai.execution_timeout == "1h"
     assert internal_ai.config.custom_job == {
         "display_name": "default_custom_job"
     }
@@ -2421,8 +2429,8 @@ def test_convert_to_internal_model_with_parameters_and_dynamic_bindings(
             type="array", default=["a", 2, {"env": "prod"}]
         ),
     }
-    assert internal.actions[0].runIf == "!parameters.dry_run"
-    assert internal.actions[0].dynamicBindings == {
+    assert internal.actions[0].run_if == "!parameters.dry_run"
+    assert internal.actions[0].dynamic_bindings == {
         "execution_timeout": "'10m'"
     }
 
@@ -2448,8 +2456,8 @@ def test_convert_orchestration_pipeline_action_with_params_and_bindings(
 
     assert isinstance(internal, internal_actions.OrchestrationPipelineActionModel)
     assert internal.params == {"target_date": "2026-01-01", "limit": 50.0}
-    assert internal.runIf == "true"
-    assert internal.dynamicBindings == {
+    assert internal.run_if == "true"
+    assert internal.dynamic_bindings == {
         "params.target_date": "run.trigger_date"
     }
 
@@ -2478,7 +2486,7 @@ def test_deferred_resource_profile_paths_skip_static_file_read(converter):
 
     converter.file_manager.read.assert_not_called()
     assert gce_config == {"config_bucket": "override-bucket"}
-    assert serverless_config.runtimeConfig == {"version": "2.1"}
+    assert serverless_config.runtime_config == {"version": "2.1"}
     merged_raw = converter._merge_proto(
         v1_protos.Defaults(project_id="a"), v1_protos.Defaults(location="b")
     )
@@ -2531,7 +2539,7 @@ def test_bq_sql_action_fetch_output_value_set_on_demand(
 
     internal = converter.convert_to_internal_model(pipeline_proto)
 
-    assert internal.actions[0].fetchOutputValue is expected_fetch
+    assert internal.actions[0].fetch_output_value is expected_fetch
 
 
 if __name__ == "__main__":

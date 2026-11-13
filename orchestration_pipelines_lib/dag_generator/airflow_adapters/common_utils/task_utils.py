@@ -102,7 +102,7 @@ def _resolve_live_python_task(
     """Returns the cloned task executing `runtime_wrapper`, or `fallback_task`."""
     # Airflow's prepare_for_execution() clones `op` into `ti.task` before
     # pre_execute() updates `_op_action_model`; prefer get_current_context() so
-    # user `opKwargs` keys named `ti` or `task` cannot shadow the live task.
+    # user `op_kwargs` keys named `ti` or `task` cannot shadow the live task.
     try:
         try:
             from airflow.sdk import get_current_context  # pyright: ignore
@@ -143,9 +143,9 @@ def create_python_script_task(
     Raises:
         RuntimeError: If operator instantiation fails.
     """
-    with wrap_task_creation_error(action.name, action.config.pythonCallable):
+    with wrap_task_creation_error(action.name, action.config.python_callable):
         callable_path = action.filename
-        entrypoint = action.config.pythonCallable
+        entrypoint = action.config.python_callable
 
         def runtime_wrapper(**kwargs):
             """Imports the target callable at runtime and filters kwargs."""
@@ -154,7 +154,7 @@ def create_python_script_task(
             resolved_action = (
                 getattr(live_task, "_op_action_model", None) or action
             )
-            allowed = resolved_action.config.opKwargs or ()
+            allowed = resolved_action.config.op_kwargs or ()
             return python_callable(
                 **{k: v for k, v in kwargs.items() if k in allowed}
             )
@@ -169,13 +169,13 @@ def create_python_script_task(
         op = OrchestrationPythonOperator(
             task_id=action.name,
             python_callable=runtime_wrapper,
-            op_kwargs=dict(action.config.opKwargs or {}),
+            op_kwargs=dict(action.config.op_kwargs or {}),
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            trigger_rule=action.triggerRule,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -205,9 +205,9 @@ def create_python_virtualenv_task(
         RuntimeError: If the target entrypoint does not resolve to a callable or
             operator instantiation fails.
     """
-    with wrap_task_creation_error(action.name, action.config.pythonCallable):
+    with wrap_task_creation_error(action.name, action.config.python_callable):
         callable_path = action.filename
-        entrypoint = action.config.pythonCallable
+        entrypoint = action.config.python_callable
         python_callable = utils.import_callable(callable_path, entrypoint)
         if not callable(python_callable):
             raise ValueError(
@@ -216,8 +216,8 @@ def create_python_virtualenv_task(
             )
 
         requirements = (
-            action.config.requirementsPath
-            if action.config.requirementsPath
+            action.config.requirements_path
+            if action.config.requirements_path
             else action.config.requirements
         )
 
@@ -231,15 +231,15 @@ def create_python_virtualenv_task(
         return OrchestrationPythonVirtualenvOperator(
             task_id=action.name,
             python_callable=python_callable,
-            op_kwargs=dict(action.config.opKwargs or {}),
+            op_kwargs=dict(action.config.op_kwargs or {}),
             requirements=requirements,
-            system_site_packages=action.config.systemSitePackages or False,
+            system_site_packages=action.config.system_site_packages or False,
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            trigger_rule=action.triggerRule,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -302,11 +302,11 @@ def create_dbt_task(
             python_callable=invoke_dbt,
             op_kwargs=op_kwargs,
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            trigger_rule=action.triggerRule,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -333,7 +333,7 @@ def create_dataform_task(
     Returns:
         An instantiated Dataform operator (local pod or service operator).
     """
-    if action.executionMode == "local":
+    if action.execution_mode == "local":
         gcs_bucket_path = get_variable().get(
             "dataform_gcs_path", action.dataform_project_path
         )
@@ -385,11 +385,11 @@ def create_orchestration_pipeline_trigger_task(
             wait_for_completion=wait_for_completion,
             conf=dict(action.params) if action.params else None,
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            trigger_rule=action.triggerRule,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -432,14 +432,14 @@ def get_pipeline_metadata(dag: Any) -> tuple[str, str, str]:
 
 
 def get_action_retry_kwargs(action: Any) -> dict[str, Any]:
-    """Extracts Airflow retry kwargs from an action's retryPolicy.
+    """Extracts Airflow retry kwargs from an action's retry_policy.
 
     Args:
         action: The action configuration object.
 
     Returns:
         A dict containing resolved retry kwargs if defined in the action's
-        retryPolicy.
+        retry_policy.
     """
     return RetryResolver.resolve_action_kwargs(action)
 
@@ -622,12 +622,12 @@ def create_dataproc_create_batch_operator_task(
                 f"{uuid.uuid4().hex[:6]}"
             ),
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            impersonation_chain=action.impersonationChain,
-            trigger_rule=action.triggerRule,
+            impersonation_chain=action.impersonation_chain,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -670,7 +670,7 @@ def create_bq_operation_task(
             query,
             action.labels,
             action.params,
-            action.config.destinationTable,
+            action.config.destination_table,
         )
 
         return ObservableBigQueryInsertJobOperator(
@@ -679,13 +679,13 @@ def create_bq_operation_task(
             project_id=pipeline.defaults.cloudDefault.project,
             configuration=configuration,
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
             gcp_conn_id="google_cloud_default",
-            impersonation_chain=action.impersonationChain,
-            trigger_rule=action.triggerRule,
+            impersonation_chain=action.impersonation_chain,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -716,8 +716,8 @@ def dataproc_ephemeral_task(
     with wrap_task_creation_error(action.name):
         with TaskGroup(group_id=action.name, dag=dag) as task_group:
             cluster_config = action.config.cluster_config
-            if action.depsBucket:
-                cluster_config["config_bucket"] = action.depsBucket
+            if action.deps_bucket:
+                cluster_config["config_bucket"] = action.deps_bucket
 
             create_cluster = wrap_retry_operator(DataprocCreateClusterOperator)(
                 task_id=f"{action.name}_create_cluster",
@@ -725,8 +725,8 @@ def dataproc_ephemeral_task(
                 cluster_config=cluster_config,
                 region=action.config.region,
                 cluster_name=action.config.cluster_name,
-                impersonation_chain=action.impersonationChain,
-                trigger_rule=action.triggerRule,
+                impersonation_chain=action.impersonation_chain,
+                trigger_rule=action.trigger_rule,
                 doc_md=json.dumps({"op_action_name": action.name}),
                 labels=action.labels,
                 dag=dag,
@@ -754,13 +754,13 @@ def dataproc_ephemeral_task(
                 task_id=f"{action.name}_submit_job",
                 job=job,
                 execution_timeout=(
-                    duration_to_timedelta(action.executionTimeout)
-                    if action.executionTimeout
+                    duration_to_timedelta(action.execution_timeout)
+                    if action.execution_timeout
                     else None
                 ),
                 region=action.config.region,
                 project_id=action.config.project_id,
-                impersonation_chain=action.impersonationChain,
+                impersonation_chain=action.impersonation_chain,
                 doc_md=json.dumps({"op_action_name": action.name}),
                 dag=dag,
                 **get_action_retry_kwargs(action),
@@ -773,7 +773,7 @@ def dataproc_ephemeral_task(
                 project_id=action.config.project_id,
                 cluster_name=action.config.cluster_name,
                 region=action.config.region,
-                impersonation_chain=action.impersonationChain,
+                impersonation_chain=action.impersonation_chain,
                 doc_md=json.dumps({"op_action_name": action.name}),
                 dag=dag,
                 **get_action_retry_kwargs(action),
@@ -824,14 +824,14 @@ def dataproc_existing_cluster(
             task_id=action.name,
             job=job,
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
             region=action.region,
             project_id=pipeline.defaults.cloudDefault.project,
-            impersonation_chain=action.impersonationChain,
-            trigger_rule=action.triggerRule,
+            impersonation_chain=action.impersonation_chain,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -876,12 +876,12 @@ def create_dataproc_operator_task(
     Raises:
         ValueError: If the engine type or cluster mode is not supported.
     """
-    if action.engine.engineType == "dataproc-gce":
-        if action.engine.clusterMode == "existing":
+    if action.engine.engine_type == "dataproc-gce":
+        if action.engine.cluster_mode == "existing":
             return dataproc_existing_cluster(action, pipeline, dag=dag)
-        elif action.engine.clusterMode == "ephemeral":
+        elif action.engine.cluster_mode == "ephemeral":
             return dataproc_ephemeral_task(action, dag=dag)
-    elif action.engine.engineType == "dataproc-serverless":
+    elif action.engine.engine_type == "dataproc-serverless":
         return create_dataproc_create_batch_operator_task(
             action, pipeline, dag=dag
         )
@@ -941,19 +941,22 @@ def create_service_dataform_task(
         return ObservableDataformCreateWorkflowInvocationOperator(
             task_id=action.name,
             project_id=_get_config_or_default(
-                action.dataformServiceConfig, pipeline, "project_id", "project"
+                action.dataform_service_config,
+                pipeline,
+                "project_id",
+                "project",
             ),
             region=_get_config_or_default(
-                action.dataformServiceConfig, pipeline, "region"
+                action.dataform_service_config, pipeline, "region"
             ),
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            repository_id=action.dataformServiceConfig.repository_id,  # type: ignore
-            workflow_invocation=action.dataformServiceConfig.workflow_invocation,  # type: ignore
-            trigger_rule=action.triggerRule,
+            repository_id=action.dataform_service_config.repository_id,  # type: ignore
+            workflow_invocation=action.dataform_service_config.workflow_invocation,  # type: ignore
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -1011,11 +1014,11 @@ def create_local_dataform_task(
             config_file="/home/airflow/composer_kube_config",
             image_pull_policy="Always",
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            trigger_rule=action.triggerRule,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -1046,7 +1049,7 @@ def create_bq_dts_task(
     with wrap_task_creation_error(action.name):
         with TaskGroup(group_id=action.name, dag=dag) as task_group:
             project_id = (
-                action.config.projectId
+                action.config.project_id
                 or pipeline.defaults.cloudDefault.project
             )
             location = (
@@ -1064,17 +1067,17 @@ def create_bq_dts_task(
 
             start_task = OrchestrationBigQueryDataTransferServiceStartTransferRunsOperator(  # noqa: E501
                 task_id=f"{action.name}_start",
-                transfer_config_id=action.config.transferConfigId,
+                transfer_config_id=action.config.transfer_config_id,
                 project_id=project_id,
                 location=location,
                 **time_kwargs,
-                impersonation_chain=action.config.impersonationChain,
+                impersonation_chain=action.config.impersonation_chain,
                 execution_timeout=(
-                    duration_to_timedelta(action.executionTimeout)
-                    if action.executionTimeout
+                    duration_to_timedelta(action.execution_timeout)
+                    if action.execution_timeout
                     else None
                 ),
-                trigger_rule=action.triggerRule,
+                trigger_rule=action.trigger_rule,
                 doc_md=json.dumps({"op_action_name": action.name}),
                 dag=dag,
                 **get_action_retry_kwargs(action),
@@ -1093,7 +1096,7 @@ def create_bq_dts_task(
             sensor_task = (
                 ObservableBigQueryDataTransferServiceTransferRunSensor(
                     task_id=f"{action.name}_sensor",
-                    transfer_config_id=action.config.transferConfigId,
+                    transfer_config_id=action.config.transfer_config_id,
                     run_id=(
                         "{{ task_instance.xcom_pull("
                         f"task_ids='{action.name}."
@@ -1102,7 +1105,7 @@ def create_bq_dts_task(
                     ),
                     project_id=project_id,
                     location=location,
-                    impersonation_chain=action.config.impersonationChain,
+                    impersonation_chain=action.config.impersonation_chain,
                     doc_md=json.dumps({"op_action_name": action.name}),
                     dag=dag,
                 )
@@ -1149,12 +1152,13 @@ def _create_vertex_upload_model_task(
             project_id=project_id,
             region=region,
             model=model,
+            impersonation_chain=action.config.impersonation_chain,
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            trigger_rule=action.triggerRule,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -1224,11 +1228,11 @@ def _create_vertex_batch_inference_task(
             model_name=action.config.model_name,
             machine_type="n1-standard-4",
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            trigger_rule=action.triggerRule,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -1289,11 +1293,11 @@ def _create_vertex_custom_job_task(
             custom_job=custom_job,
             impersonation_chain=action.config.impersonation_chain,
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            trigger_rule=action.triggerRule,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),
@@ -1470,7 +1474,7 @@ def create_airflow_task(action: Any, pipeline: Any, dag):
         operator_class = getattr(module, class_name)
 
         params = filter_airflow_task_params(action.params)
-        raw_bindings = getattr(action, "dynamicBindings", None) or ()
+        raw_bindings = getattr(action, "dynamic_bindings", None) or ()
         bound_param_keys = {
             k.removeprefix("params.")
             for k in raw_bindings
@@ -1508,11 +1512,11 @@ def create_airflow_task(action: Any, pipeline: Any, dag):
         return ObservableOperator(
             task_id=action.name,
             execution_timeout=(
-                duration_to_timedelta(action.executionTimeout)
-                if action.executionTimeout
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
                 else None
             ),
-            trigger_rule=action.triggerRule,
+            trigger_rule=action.trigger_rule,
             doc_md=json.dumps({"op_action_name": action.name}),
             dag=dag,
             **get_action_retry_kwargs(action),

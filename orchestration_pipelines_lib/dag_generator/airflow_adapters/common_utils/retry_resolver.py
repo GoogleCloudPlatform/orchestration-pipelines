@@ -124,22 +124,22 @@ class RetryResolver:
         if not retry_policy:
             return timedelta(seconds=0)
 
-        fixed_delay = getattr(retry_policy, "fixedDelay", None)
+        fixed_delay = getattr(retry_policy, "fixed_delay", None)
         if fixed_delay:
-            retry_delay = getattr(fixed_delay, "retryDelay", None)
+            retry_delay = getattr(fixed_delay, "retry_delay", None)
             if isinstance(retry_delay, str) and retry_delay:
                 return duration_to_timedelta(retry_delay)
 
-        exp_backoff = getattr(retry_policy, "exponentialBackoff", None)
+        exp_backoff = getattr(retry_policy, "exponential_backoff", None)
         if exp_backoff:
             return calculate_exponential_backoff_delay(
-                initial_delay=getattr(exp_backoff, "initialDelay", None),
+                initial_delay=getattr(exp_backoff, "initial_delay", None),
                 multiplier=getattr(
                     exp_backoff, "multiplier", DEFAULT_BACKOFF_MULTIPLIER
                 ),
-                max_delay=getattr(exp_backoff, "maxDelay", None),
+                max_delay=getattr(exp_backoff, "max_delay", None),
                 randomize_jitter=getattr(
-                    exp_backoff, "randomizeJitter", DEFAULT_RANDOMIZE_JITTER
+                    exp_backoff, "randomize_jitter", DEFAULT_RANDOMIZE_JITTER
                 ),
                 try_number=try_number,
             )
@@ -192,23 +192,23 @@ class RetryResolver:
         if not retry_policy:
             return kwargs
 
-        max_retries = getattr(retry_policy, "maxRetries", None)
+        max_retries = getattr(retry_policy, "max_retries", None)
         if isinstance(max_retries, int):
             kwargs["retries"] = max_retries
 
-        fixed_delay = getattr(retry_policy, "fixedDelay", None)
+        fixed_delay = getattr(retry_policy, "fixed_delay", None)
         if fixed_delay:
-            retry_delay = getattr(fixed_delay, "retryDelay", None)
+            retry_delay = getattr(fixed_delay, "retry_delay", None)
             if isinstance(retry_delay, str) and retry_delay:
                 kwargs["retry_delay"] = duration_to_timedelta(retry_delay)
 
-        exp_backoff = getattr(retry_policy, "exponentialBackoff", None)
+        exp_backoff = getattr(retry_policy, "exponential_backoff", None)
         if exp_backoff:
-            initial_delay = getattr(exp_backoff, "initialDelay", None)
+            initial_delay = getattr(exp_backoff, "initial_delay", None)
             if isinstance(initial_delay, str) and initial_delay:
                 kwargs["retry_delay"] = duration_to_timedelta(initial_delay)
 
-                max_delay = getattr(exp_backoff, "maxDelay", None)
+                max_delay = getattr(exp_backoff, "max_delay", None)
                 if isinstance(max_delay, str) and max_delay:
                     kwargs["max_retry_delay"] = duration_to_timedelta(max_delay)
 
@@ -221,7 +221,9 @@ class RetryResolver:
                         exp_backoff, "multiplier", DEFAULT_BACKOFF_MULTIPLIER
                     )
                     jitter = getattr(
-                        exp_backoff, "randomizeJitter", DEFAULT_RANDOMIZE_JITTER
+                        exp_backoff,
+                        "randomize_jitter",
+                        DEFAULT_RANDOMIZE_JITTER,
                     )
                     kwargs["retry_policy"] = BackoffRetryPolicy(
                         initial_delay, multi, max_delay, jitter
@@ -271,7 +273,7 @@ class RetryResolver:
 
     @classmethod
     def resolve_action_kwargs(cls, action: Any) -> dict[str, Any]:
-        """Resolves action-level retryPolicy into Airflow operator kwargs.
+        """Resolves action-level retry_policy into Airflow operator kwargs.
 
         Args:
             action: The action configuration object.
@@ -279,5 +281,5 @@ class RetryResolver:
         Returns:
             A dictionary of retry kwargs for the operator constructor.
         """
-        retry_policy = getattr(action, "retryPolicy", None)
+        retry_policy = getattr(action, "retry_policy", None)
         return cls.resolve_policy_kwargs(retry_policy)

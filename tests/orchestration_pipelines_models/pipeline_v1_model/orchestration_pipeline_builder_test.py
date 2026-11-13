@@ -1358,6 +1358,9 @@ actions:
                                 "description": "Model",
                                 "model_artifact_uri": "gs://test-bucket/models/spark_rf_model",
                                 "serving_container_image_uri": "us-docker.pkg.dev/vertex-ai/prediction/sklearn-cpu.1-4:latest",
+                                "impersonation_chain": [
+                                    "sa@custom-project.iam.gserviceaccount.com"
+                                ],
                             },
                             "project_id": "custom-project",
                             "location": "us-central1",
@@ -1391,6 +1394,10 @@ actions:
         self.assertEqual(
             upload_model.serving_container_image_uri,
             "us-docker.pkg.dev/vertex-ai/prediction/sklearn-cpu.1-4:latest",
+        )
+        self.assertEqual(
+            list(upload_model.impersonation_chain),
+            ["sa@custom-project.iam.gserviceaccount.com"],
         )
 
     def test_build_ai_action_vertex_batch_inference_success(self):

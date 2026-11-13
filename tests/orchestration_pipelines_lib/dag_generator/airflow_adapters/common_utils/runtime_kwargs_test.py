@@ -549,6 +549,7 @@ def test_trigger_pipeline_vertex_ai_and_airflow_task_runtime_binding(
                 description: "${'desc-' + parameters.tbl}"
                 modelArtifactUri: gs://bkt/model
                 servingContainerImageUri: gcr.io/p/srv:latest
+                impersonationChain: "${parameters.sas}"
         - ai:
             name: ai_batch
             agentPlatform:
@@ -596,6 +597,9 @@ def test_trigger_pipeline_vertex_ai_and_airflow_task_runtime_binding(
     assert tasks["ai_upload"].model["display_name"] == "mdl-orders"
     assert tasks["ai_upload"].model["description"] == "desc-orders"
     assert tasks["ai_upload"].model["labels"]["env"] == "orders"
+    assert tasks["ai_upload"].impersonation_chain == [
+        "sa1@p.iam.gserviceaccount.com"
+    ]
     assert (
         tasks["ai_batch"].job_display_name,
         tasks["ai_batch"].model_name,

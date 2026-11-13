@@ -286,15 +286,15 @@ def test_wrap_operator_retry_policy_inheritance_override_and_backoff(
     """Tests default_args inheritance, explicit override, and exponential backoff."""
     mock_context_manager.return_value.__enter__.return_value = None
     dag_policy = RetryPolicyModel(
-        maxRetries=2, fixedDelay=FixedDelayStrategyModel(retryDelay="10s")
+        max_retries=2, fixed_delay=FixedDelayStrategyModel(retry_delay="10s")
     )
     exp_policy = RetryPolicyModel(
-        maxRetries=4,
-        exponentialBackoff=ExponentialBackoffStrategyModel(
-            initialDelay="10s",
-            maxDelay="100s",
+        max_retries=4,
+        exponential_backoff=ExponentialBackoffStrategyModel(
+            initial_delay="10s",
+            max_delay="100s",
             multiplier=2.0,
-            randomizeJitter=False,
+            randomize_jitter=False,
         ),
     )
     mock_dag = MagicMock(default_args={"_op_custom_retry_policy": dag_policy})
@@ -324,9 +324,9 @@ def test_wrap_operator_pre_execute_failure_skip_and_retry_delay(
 ):
     """Tests pre_execute emits FAILED on error, ignores skip, and avoids double SUCCESS."""
     policy = RetryPolicyModel(
-        maxRetries=3,
-        exponentialBackoff=ExponentialBackoffStrategyModel(
-            initialDelay="10s", multiplier=2.0, randomizeJitter=False
+        max_retries=3,
+        exponential_backoff=ExponentialBackoffStrategyModel(
+            initial_delay="10s", multiplier=2.0, randomize_jitter=False
         ),
     )
     ctx = {"dag": MagicMock(), "ti": MagicMock(try_number=2), "params": {}}
@@ -338,7 +338,7 @@ def test_wrap_operator_pre_execute_failure_skip_and_retry_delay(
     bad_op = wrapped_cls(
         dag=ctx["dag"],
         _op_action_model=types.SimpleNamespace(
-            name="t_bad", type="script", runIf="123"
+            name="t_bad", type="script", run_if="123"
         ),
         _op_custom_retry_policy=policy,
     )
@@ -354,7 +354,7 @@ def test_wrap_operator_pre_execute_failure_skip_and_retry_delay(
     skip_op = wrapped_cls(
         dag=ctx["dag"],
         _op_action_model=types.SimpleNamespace(
-            name="t_skip", type="script", runIf="false"
+            name="t_skip", type="script", run_if="false"
         ),
     )
     with pytest.raises(AirflowSkipException):
@@ -365,7 +365,7 @@ def test_wrap_operator_pre_execute_failure_skip_and_retry_delay(
     ok_op = wrapped_cls(
         dag=ctx["dag"],
         _op_action_model=types.SimpleNamespace(
-            name="t_ok", type="script", runIf="true"
+            name="t_ok", type="script", run_if="true"
         ),
     )
     ok_op.pre_execute(ctx)
@@ -430,9 +430,9 @@ def test_wrap_operator_deferrable_resume_and_execute_reentrancy(
             return {"rows": event}
 
     policy = RetryPolicyModel(
-        maxRetries=3,
-        exponentialBackoff=ExponentialBackoffStrategyModel(
-            initialDelay="10s", multiplier=2.0, randomizeJitter=False
+        max_retries=3,
+        exponential_backoff=ExponentialBackoffStrategyModel(
+            initial_delay="10s", multiplier=2.0, randomize_jitter=False
         ),
     )
     pushed: dict[str, Any] = {}

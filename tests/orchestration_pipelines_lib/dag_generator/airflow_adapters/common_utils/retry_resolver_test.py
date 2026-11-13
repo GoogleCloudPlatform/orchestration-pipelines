@@ -47,8 +47,8 @@ class RetryResolverTest(unittest.TestCase):
     def test_resolve_policy_kwargs_with_fixed_delay(self):
         """Tests resolving RetryPolicyModel with FixedDelayStrategyModel."""
         policy = RetryPolicyModel(
-            maxRetries=3,
-            fixedDelay=FixedDelayStrategyModel(retryDelay="45s"),
+            max_retries=3,
+            fixed_delay=FixedDelayStrategyModel(retry_delay="45s"),
         )
         result = RetryResolver.resolve_policy_kwargs(policy)
         expected = {
@@ -63,12 +63,12 @@ class RetryResolverTest(unittest.TestCase):
     def test_resolve_policy_kwargs_with_exponential_backoff(self):
         """Tests resolving RetryPolicyModel with ExponentialBackoffStrategyModel."""
         policy = RetryPolicyModel(
-            maxRetries=4,
-            exponentialBackoff=ExponentialBackoffStrategyModel(
-                initialDelay="15s",
-                maxDelay="10m",
+            max_retries=4,
+            exponential_backoff=ExponentialBackoffStrategyModel(
+                initial_delay="15s",
+                max_delay="10m",
                 multiplier=2.0,
-                randomizeJitter=True,
+                randomize_jitter=True,
             ),
         )
 
@@ -93,10 +93,10 @@ class RetryResolverTest(unittest.TestCase):
     ):
         """Tests resolving ExponentialBackoffStrategyModel when maxDelay is None."""
         policy = RetryPolicyModel(
-            maxRetries=3,
-            exponentialBackoff=ExponentialBackoffStrategyModel(
-                initialDelay="20s",
-                maxDelay=None,
+            max_retries=3,
+            exponential_backoff=ExponentialBackoffStrategyModel(
+                initial_delay="20s",
+                max_delay=None,
             ),
         )
         with unittest.mock.patch(
@@ -122,11 +122,11 @@ class RetryResolverTest(unittest.TestCase):
     def test_resolve_policy_kwargs_with_backoff_airflow_3(self):
         """Tests resolving RetryPolicyModel with ExponentialBackoffStrategyModel."""
         policy = RetryPolicyModel(
-            maxRetries=4,
-            exponentialBackoff=ExponentialBackoffStrategyModel(
-                initialDelay="30s",
+            max_retries=4,
+            exponential_backoff=ExponentialBackoffStrategyModel(
+                initial_delay="30s",
                 multiplier=4.0,
-                maxDelay=None,
+                max_delay=None,
             ),
         )
 
@@ -158,9 +158,9 @@ class RetryResolverTest(unittest.TestCase):
         )
 
         default_policy = RetryPolicyModel(
-            maxRetries=3,
-            exponentialBackoff=ExponentialBackoffStrategyModel(
-                initialDelay="10s",
+            max_retries=3,
+            exponential_backoff=ExponentialBackoffStrategyModel(
+                initial_delay="10s",
                 multiplier=2.0,
             ),
         )
@@ -175,8 +175,8 @@ class RetryResolverTest(unittest.TestCase):
         )
 
         action_policy = RetryPolicyModel(
-            maxRetries=2,
-            fixedDelay=FixedDelayStrategyModel(retryDelay="30s"),
+            max_retries=2,
+            fixed_delay=FixedDelayStrategyModel(retry_delay="30s"),
         )
         action_kwargs = RetryResolver.resolve_policy_kwargs(action_policy)
         self.assertIn("retry_policy", action_kwargs)
@@ -185,8 +185,8 @@ class RetryResolverTest(unittest.TestCase):
     def test_resolve_default_args_with_retry_policy(self):
         """Tests resolving default_args from DefaultsModel with retryPolicy."""
         policy = RetryPolicyModel(
-            maxRetries=4,
-            fixedDelay=FixedDelayStrategyModel(retryDelay="2m"),
+            max_retries=4,
+            fixed_delay=FixedDelayStrategyModel(retry_delay="2m"),
         )
         defaults = DefaultsModel(
             cloudDefault=CloudDefaultsModel(project="p", region="r"),
@@ -234,10 +234,10 @@ class RetryResolverTest(unittest.TestCase):
     def test_resolve_action_kwargs(self):
         """Tests resolving action retryPolicy into operator kwargs."""
         policy = RetryPolicyModel(
-            maxRetries=5,
-            fixedDelay=FixedDelayStrategyModel(retryDelay="10s"),
+            max_retries=5,
+            fixed_delay=FixedDelayStrategyModel(retry_delay="10s"),
         )
-        action = MagicMock(retryPolicy=policy)
+        action = MagicMock(retry_policy=policy)
         result = RetryResolver.resolve_action_kwargs(action)
         expected = {
             "retries": 5,
@@ -252,8 +252,8 @@ class RetryResolverTest(unittest.TestCase):
     def test_calculate_delay_fixed_delay(self):
         """Tests calculate_delay returns fixed timedelta for fixedDelay."""
         policy = RetryPolicyModel(
-            maxRetries=3,
-            fixedDelay=FixedDelayStrategyModel(retryDelay="30s"),
+            max_retries=3,
+            fixed_delay=FixedDelayStrategyModel(retry_delay="30s"),
         )
         self.assertEqual(
             RetryResolver.calculate_delay(policy, try_number=1),
@@ -267,12 +267,12 @@ class RetryResolverTest(unittest.TestCase):
     def test_calculate_delay_exponential_backoff(self):
         """Tests calculate_delay computes exponential backoff correctly."""
         policy = RetryPolicyModel(
-            maxRetries=4,
-            exponentialBackoff=ExponentialBackoffStrategyModel(
-                initialDelay="10s",
+            max_retries=4,
+            exponential_backoff=ExponentialBackoffStrategyModel(
+                initial_delay="10s",
                 multiplier=2.0,
-                maxDelay="60s",
-                randomizeJitter=False,
+                max_delay="60s",
+                randomize_jitter=False,
             ),
         )
         self.assertEqual(
@@ -291,12 +291,12 @@ class RetryResolverTest(unittest.TestCase):
     def test_calculate_delay_exponential_backoff_with_jitter(self):
         """Tests calculate_delay applies bounded +/- 10-30% jitter with guardrails."""
         policy = RetryPolicyModel(
-            maxRetries=3,
-            exponentialBackoff=ExponentialBackoffStrategyModel(
-                initialDelay="100s",
+            max_retries=3,
+            exponential_backoff=ExponentialBackoffStrategyModel(
+                initial_delay="100s",
                 multiplier=2.0,
-                maxDelay="1000s",
-                randomizeJitter=True,
+                max_delay="1000s",
+                randomize_jitter=True,
             ),
         )
         delay = RetryResolver.calculate_delay(policy, try_number=2)
@@ -317,11 +317,11 @@ class RetryResolverTest(unittest.TestCase):
         )
 
         policy = RetryPolicyModel(
-            maxRetries=2000,
-            exponentialBackoff=ExponentialBackoffStrategyModel(
-                initialDelay="10s",
+            max_retries=2000,
+            exponential_backoff=ExponentialBackoffStrategyModel(
+                initial_delay="10s",
                 multiplier=2.0,
-                randomizeJitter=False,
+                randomize_jitter=False,
             ),
         )
         delay = RetryResolver.calculate_delay(policy, try_number=1500)
@@ -332,12 +332,12 @@ class RetryResolverTest(unittest.TestCase):
     def test_get_retry_delay_callable(self):
         """Tests get_retry_delay_callable extracts ti.try_number from context."""
         policy = RetryPolicyModel(
-            maxRetries=3,
-            exponentialBackoff=ExponentialBackoffStrategyModel(
-                initialDelay="15s",
+            max_retries=3,
+            exponential_backoff=ExponentialBackoffStrategyModel(
+                initial_delay="15s",
                 multiplier=2.0,
-                maxDelay="120s",
-                randomizeJitter=False,
+                max_delay="120s",
+                randomize_jitter=False,
             ),
         )
         delay_fn = RetryResolver.get_retry_delay_callable(policy)

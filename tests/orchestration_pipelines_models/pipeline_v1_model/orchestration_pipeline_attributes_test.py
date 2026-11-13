@@ -232,6 +232,7 @@ class TestProtoFieldAttributes(unittest.TestCase):
             "AgentPlatformModelUpload.model_name",
             "AgentPlatformModelUpload.description",
             "AgentPlatformModelUpload.model_artifact_uri",
+            "AgentPlatformModelUpload.impersonation_chain",
             "AgentPlatformBatchInference.job_display_name",
             "AgentPlatformBatchInference.model_name",
             "AgentPlatformBatchInference.instances_format",

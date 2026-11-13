@@ -350,10 +350,10 @@ _RUN_IF_BINDING_KEYS = frozenset({"run_if", "runIf"})
 
 def get_run_if_expr(action_model: Any) -> str | None:
     """Returns the CEL `run_if` expression from `action_model` or its bindings."""
-    direct_run_if = getattr(action_model, "runIf", None)
+    direct_run_if = getattr(action_model, "run_if", None)
     if isinstance(direct_run_if, str) and direct_run_if:
         return direct_run_if
-    dynamic_bindings = getattr(action_model, "dynamicBindings", None)
+    dynamic_bindings = getattr(action_model, "dynamic_bindings", None)
     if isinstance(dynamic_bindings, Mapping):
         for key in ("run_if", "runIf"):
             bound_expr = dynamic_bindings.get(key)
@@ -371,7 +371,7 @@ def referenced_output_actions(
         run_if_expr = get_run_if_expr(action_model)
         if run_if_expr:
             cel_expressions.append(run_if_expr)
-    dynamic_bindings = getattr(action_model, "dynamicBindings", None)
+    dynamic_bindings = getattr(action_model, "dynamic_bindings", None)
     if isinstance(dynamic_bindings, Mapping):
         cel_expressions.extend(
             cel_expr
@@ -390,7 +390,7 @@ def referenced_output_actions(
                 ).output_actions
             )
         except ValueError:
-            return set(getattr(action_model, "dependsOn", None) or ())
+            return set(getattr(action_model, "depends_on", None) or ())
     return referenced
 
 
@@ -435,7 +435,7 @@ def build_cel_eval_context(
     )
     outputs_by_action: dict[str, Any] = {}
     task_instance = context.get("ti") or context.get("task_instance")
-    depends_on = getattr(action_model, "dependsOn", None)
+    depends_on = getattr(action_model, "depends_on", None)
     if callable(getattr(task_instance, "xcom_pull", None)) and isinstance(
         depends_on, (list, tuple, set)
     ):
@@ -542,8 +542,10 @@ def _resolve_onto_proto(
     return resolved
 
 
-def _str_bindings(source: Any, prefix: str = "") -> list[tuple[str, str]]:
-    raw_bindings = getattr(source, "dynamicBindings", None)
+def _str_bindings(
+    source: Any, prefix: str = "", attr_name: str = "dynamic_bindings"
+) -> list[tuple[str, str]]:
+    raw_bindings = getattr(source, attr_name, None)
     if not isinstance(raw_bindings, Mapping):
         return []
     return [
@@ -561,7 +563,7 @@ def _consumes_gcp_defaults(action_model: Any) -> bool:
         isinstance(action_model, _GCP_ACTION_TYPES)
         or (
             isinstance(action_model, DataformActionModel)
-            and action_model.executionMode == "service"
+            and action_model.execution_mode == "service"
         )
         or (
             isinstance(action_model, DBTActionModel)
@@ -578,7 +580,9 @@ def _applicable_defaults_bindings(
         return []
     return [
         (key, expr)
-        for key, expr in _str_bindings(pipeline_model, "defaults.")
+        for key, expr in _str_bindings(
+            pipeline_model, "defaults.", attr_name="dynamicBindings"
+        )
         if key
         in ("defaults.project_id", "defaults.projectId", "defaults.location")
     ]
@@ -763,7 +767,7 @@ def apply_dynamic_bindings(
     ):
         operator_kwargs = getattr(operator, "op_kwargs", None)
         if isinstance(operator_kwargs, Mapping):
-            resolved_action.config.opKwargs = dict(operator_kwargs)
+            resolved_action.config.op_kwargs = dict(operator_kwargs)
 
     operator.__dict__.pop("hook", None)
     operator._op_action_model = resolved_action

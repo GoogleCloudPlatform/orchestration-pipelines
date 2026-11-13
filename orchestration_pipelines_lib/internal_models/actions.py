@@ -25,26 +25,26 @@ from typing import Any, Literal
 class FixedDelayStrategyModel:
     """Configuration model for Fixed Delay retry strategy."""
 
-    retryDelay: str
+    retry_delay: str
 
 
 @dataclass
 class ExponentialBackoffStrategyModel:
     """Configuration model for Exponential Backoff retry strategy."""
 
-    initialDelay: str
-    maxDelay: str | None = None
+    initial_delay: str
+    max_delay: str | None = None
     multiplier: float = 2.0
-    randomizeJitter: bool = False
+    randomize_jitter: bool = False
 
 
 @dataclass
 class RetryPolicyModel:
     """Model representing retry policy configuration."""
 
-    maxRetries: int
-    fixedDelay: FixedDelayStrategyModel | None = None
-    exponentialBackoff: ExponentialBackoffStrategyModel | None = None
+    max_retries: int
+    fixed_delay: FixedDelayStrategyModel | None = None
+    exponential_backoff: ExponentialBackoffStrategyModel | None = None
 
 
 @dataclass(kw_only=True)
@@ -52,20 +52,20 @@ class ActionBaseModel:
     """Base model for all action configurations."""
 
     name: str
-    dependsOn: list[str] | None
-    executionTimeout: str | None
-    triggerRule: str | None
-    retryPolicy: RetryPolicyModel | None = None
-    runIf: str | None = None
-    dynamicBindings: dict[str, str] | None = None
+    depends_on: list[str] | None
+    execution_timeout: str | None
+    trigger_rule: str | None
+    retry_policy: RetryPolicyModel | None = None
+    run_if: str | None = None
+    dynamic_bindings: dict[str, str] | None = None
 
 
 @dataclass
 class PythonScriptConfigurationModel:
     """Configuration for Python script actions."""
 
-    pythonCallable: str
-    opKwargs: dict[str, Any] | None = None
+    python_callable: str
+    op_kwargs: dict[str, Any] | None = None
 
 
 @dataclass
@@ -81,9 +81,9 @@ class PythonScriptActionModel(ActionBaseModel):
 class PythonVirtualenvConfigurationModel(PythonScriptConfigurationModel):
     """Configuration for Python virtualenv actions."""
 
-    requirementsPath: str | None = None
+    requirements_path: str | None = None
     requirements: list[str] | None = None
-    systemSitePackages: bool | None = None
+    system_site_packages: bool | None = None
 
 
 @dataclass
@@ -99,15 +99,15 @@ class PythonVirtualenvActionModel(ActionBaseModel):
 class ResourceProfile:
     """Resource profile settings for runtime and environment."""
 
-    runtimeConfig: dict[str, Any] | None = None
-    environmentConfig: dict[str, Any] | None = None
+    runtime_config: dict[str, Any] | None = None
+    environment_config: dict[str, Any] | None = None
 
 
 @dataclass
 class DataprocCreateBatchOperatorConfigurationModel:
     """Configuration for Dataproc Create Batch operator."""
 
-    resourceProfile: ResourceProfile
+    resource_profile: ResourceProfile
 
 
 @dataclass
@@ -115,7 +115,7 @@ class BqOperationConfigurationModel:
     """Configuration for BigQuery operation actions."""
 
     location: str
-    destinationTable: str | None = None
+    destination_table: str | None = None
 
 
 @dataclass
@@ -128,9 +128,9 @@ class BqOperationActionModel(ActionBaseModel):
     query: str | None = None
     filename: str | None = None
     labels: dict[str, str] | None = None
-    impersonationChain: str | list[str] | None = None
+    impersonation_chain: str | list[str] | None = None
     params: dict[str, str] | None = None
-    fetchOutputValue: bool = False
+    fetch_output_value: bool = False
 
 
 @dataclass
@@ -157,8 +157,8 @@ class DataprocGceExistingClusterConfigurationModel:
 class EngineModel:
     """Execution engine model for Dataproc actions."""
 
-    engineType: Literal["dataproc-gce", "dataproc-serverless"]
-    clusterMode: Literal["existing", "ephemeral"] | None = None
+    engine_type: Literal["dataproc-gce", "dataproc-serverless"]
+    cluster_mode: Literal["existing", "ephemeral"] | None = None
 
 
 @dataclass
@@ -169,14 +169,14 @@ class DataprocOperatorActionModel(ActionBaseModel):
     region: str
     engine: EngineModel
     filename: str | None = None
-    pyFiles: list[str] | None = None
+    py_files: list[str] | None = None
     query: str | None = None
     archives: list[str] | None = None
-    depsBucket: str | None = None
+    deps_bucket: str | None = None
     labels: dict[str, str] | None = None
     params: dict[str, str] | None = None
-    impersonationChain: str | list[str] | None = None
-    outputUriPrefix: str | None = None
+    impersonation_chain: str | list[str] | None = None
+    output_uri_prefix: str | None = None
     config: (
         DataprocGceExistingClusterConfigurationModel
         | DataprocEphemeralConfigurationModel
@@ -229,7 +229,7 @@ class DBTActionModel(ActionBaseModel):
 
     type: Literal["dbt_pipeline"]
     engine: Literal["dbt"]
-    executionMode: Literal["local"]
+    execution_mode: Literal["local"]
     source: DbtLocalExecutionModel
     params: dict[str, str] | None = None
     invocations: list[DbtInvocationModel] | None = None
@@ -252,9 +252,9 @@ class DataformActionModel(ActionBaseModel):
     """Internal model representing a Dataform action."""
 
     type: Literal["dataform_pipeline"]
-    executionMode: Literal["local", "service"]
+    execution_mode: Literal["local", "service"]
     dataform_project_path: str | None = None
-    dataformServiceConfig: DataformServiceModel | None = None
+    dataform_service_config: DataformServiceModel | None = None
     labels: dict[str, str] | None = None
     params: dict[str, str] | None = None
 
@@ -263,12 +263,12 @@ class DataformActionModel(ActionBaseModel):
 class BigQueryDtsSpecModel:
     """BigQuery DTS spec model."""
 
-    transferConfigId: str
-    runtimeParams: dict[str, Any] | None = None
-    requestedRunTime: str | None = None
-    requestedTimeRange: dict[str, str] | None = None
-    impersonationChain: str | list[str] | None = None
-    projectId: str | None = None
+    transfer_config_id: str
+    runtime_params: dict[str, Any] | None = None
+    requested_run_time: str | None = None
+    requested_time_range: dict[str, str] | None = None
+    impersonation_chain: str | list[str] | None = None
+    project_id: str | None = None
     location: str | None = None
 
 
@@ -302,6 +302,7 @@ class AgentPlatformModelUploadSpecModel:
     description: str | None = None
     project_id: str | None = None
     location: str | None = None
+    impersonation_chain: str | list[str] | None = None
 
 
 @dataclass

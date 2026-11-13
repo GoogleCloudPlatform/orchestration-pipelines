@@ -88,7 +88,7 @@ class DataprocUtilsTest(unittest.TestCase):
                 'type': 'notebook',
                 'filename': 'my_analysis.ipynb',
                 'archives': ['gs://bucket/archive.zip'],
-                'pyFiles': [],
+                'py_files': [],
                 'params': {'date': '2026-06-19'}
             })
 
@@ -120,9 +120,9 @@ class DataprocUtilsTest(unittest.TestCase):
                         "type": "notebook",
                         "filename": "gs://src-bucket/my_analysis.ipynb",
                         "archives": [],
-                        "pyFiles": [],
+                        "py_files": [],
                         "params": None,
-                        "outputUriPrefix": raw_prefix,
+                        "output_uri_prefix": raw_prefix,
                     },
                 )
                 with patch.dict(os.environ, {"GCS_BUCKET": "composer-bucket"}):
@@ -159,9 +159,9 @@ class DataprocUtilsTest(unittest.TestCase):
                         "type": "notebook",
                         "filename": "gs://src-bucket/my_analysis.ipynb",
                         "archives": [],
-                        "pyFiles": [],
+                        "py_files": [],
                         "params": None,
-                        "outputUriPrefix": invalid_prefix,
+                        "output_uri_prefix": invalid_prefix,
                     },
                 )
                 with self.assertRaisesRegex(
@@ -180,7 +180,7 @@ class DataprocUtilsTest(unittest.TestCase):
                 "type": "notebook",
                 "filename": "gs://src-bucket/my_analysis.ipynb",
                 "archives": [],
-                "pyFiles": [],
+                "py_files": [],
                 "params": None,
             },
         )
@@ -200,7 +200,7 @@ class DataprocUtilsTest(unittest.TestCase):
                 'type': 'pyspark',
                 'filename': 'gs://bucket/script.py',
                 'archives': None,  # Testing the default empty list fallback
-                'pyFiles': [],
+                'py_files': [],
                 'params': None
             })
 

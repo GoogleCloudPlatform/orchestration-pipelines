@@ -875,6 +875,7 @@ message AgentPlatformModelUpload {
     (pipeline_models.validation.is_parameterizable) = true
   ];
   string serving_container_image_uri = 4 [(pipeline_models.validation.is_required) = true];
+  repeated string impersonation_chain = 5 [(pipeline_models.validation.is_parameterizable) = true];
 }
 
 message AgentPlatformBatchInference {

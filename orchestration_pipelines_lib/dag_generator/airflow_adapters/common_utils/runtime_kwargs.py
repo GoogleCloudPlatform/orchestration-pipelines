@@ -291,13 +291,13 @@ def build_bq_configuration(
 
 def resolve_bq_dts_time_kwargs(spec: Any) -> dict[str, Any]:
     """Resolves `requested_run_time` and `requested_time_range` for BQ DTS."""
-    run_time: Any = spec.requestedRunTime
-    time_range: Any = spec.requestedTimeRange
-    if spec.runtimeParams:
+    run_time: Any = spec.requested_run_time
+    time_range: Any = spec.requested_time_range
+    if spec.runtime_params:
         if run_time is None:
-            run_time = spec.runtimeParams.get("requested_run_time")
+            run_time = spec.runtime_params.get("requested_run_time")
         if time_range is None:
-            time_range = spec.runtimeParams.get("requested_time_range")
+            time_range = spec.runtime_params.get("requested_time_range")
     if isinstance(run_time, str):
         run_time = iso_to_timestamp_dict(run_time)
     if isinstance(time_range, dict):
@@ -372,15 +372,18 @@ def build_dataproc_batch_payload(
         job_specific_config["spark_sql_batch"] = spark_sql_batch
 
     runtime_config = copy.deepcopy(
-        action.config.resourceProfile.runtimeConfig or {}
+        action.config.resource_profile.runtime_config or {}
     )
     environment_config = copy.deepcopy(
-        action.config.resourceProfile.environmentConfig or {}
+        action.config.resource_profile.environment_config or {}
     )
     if action.type in ("pyspark", "notebook"):
         execution_config = environment_config.setdefault("execution_config", {})
-        if execution_config.get("staging_bucket") is None and action.depsBucket:
-            execution_config["staging_bucket"] = action.depsBucket
+        if (
+            execution_config.get("staging_bucket") is None
+            and action.deps_bucket
+        ):
+            execution_config["staging_bucket"] = action.deps_bucket
 
     batch = dataproc_v1.types.Batch(
         **job_specific_config,
@@ -426,8 +429,8 @@ def build_dataproc_job_payload(
             bucket_name=bucket_name,
             run_id=run_id,
         )
-        if action.pyFiles:
-            pyspark_job["python_file_uris"] = action.pyFiles
+        if action.py_files:
+            pyspark_job["python_file_uris"] = action.py_files
         pyspark_job["properties"] = action.config.properties
         job["pyspark_job"] = pyspark_job
     return job, extra_kwargs
@@ -466,8 +469,8 @@ def policy_kwargs(action: Any, task_role: str) -> dict[str, Any]:
         return {}
     return {
         "execution_timeout": (
-            duration_to_timedelta(action.executionTimeout)
-            if action.executionTimeout
+            duration_to_timedelta(action.execution_timeout)
+            if action.execution_timeout
             else None
         )
     }
@@ -479,7 +482,7 @@ def python_kwargs(
     _context: RuntimeKwargsContext,
 ) -> dict[str, Any]:
     """Builds runtime kwargs for Python script and virtualenv operators."""
-    return {"op_kwargs": dict(action.config.opKwargs or {})}
+    return {"op_kwargs": dict(action.config.op_kwargs or {})}
 
 
 def dbt_kwargs(
@@ -503,8 +506,8 @@ def dataform_kwargs(
     action: DataformActionModel, defaults: Any, context: RuntimeKwargsContext
 ) -> dict[str, Any]:
     """Builds runtime kwargs for local and service Dataform operators."""
-    if action.executionMode == "service":
-        service_config = action.dataformServiceConfig
+    if action.execution_mode == "service":
+        service_config = action.dataform_service_config
         return {
             "project_id": (
                 service_config.project_id or defaults.cloudDefault.project  # type: ignore[union-attr]
@@ -588,9 +591,9 @@ def bq_operation_kwargs(
         "location": action.config.location,
         "project_id": defaults.cloudDefault.project,
         "configuration": build_bq_configuration(
-            query, action.labels, params, action.config.destinationTable
+            query, action.labels, params, action.config.destination_table
         ),
-        "impersonation_chain": action.impersonationChain,
+        "impersonation_chain": action.impersonation_chain,
     }
 
 
@@ -617,7 +620,7 @@ def _resolve_dataproc_runtime_action(
     current_args: Sequence[Any],
 ) -> DataprocOperatorActionModel:
     aligned_params = _align_map_order(context.base_action.params, action.params)
-    effective_output_prefix = action.outputUriPrefix
+    effective_output_prefix = action.output_uri_prefix
     if action.type == "notebook":
         try:
             rendered_params = (
@@ -635,7 +638,7 @@ def _resolve_dataproc_runtime_action(
             ) from err
         if (
             "output_uri_prefix" not in context.action_paths
-            and action.outputUriPrefix
+            and action.output_uri_prefix
             and len(current_args) > 1
             and isinstance(current_args[1], str)
             and current_args[1].startswith("gs://")
@@ -652,7 +655,7 @@ def _resolve_dataproc_runtime_action(
         else None
     )
     return dataclasses.replace(
-        action, params=merged_params, outputUriPrefix=effective_output_prefix
+        action, params=merged_params, output_uri_prefix=effective_output_prefix
     )
 
 
@@ -662,7 +665,7 @@ def dataproc_kwargs(
     context: RuntimeKwargsContext,
 ) -> dict[str, Any]:
     """Builds runtime kwargs for Dataproc Serverless and GCE operators."""
-    is_batch = action.engine.engineType == "dataproc-serverless"
+    is_batch = action.engine.engine_type == "dataproc-serverless"
     if not is_batch and context.task_role in (
         TASK_ROLE_CREATE_CLUSTER,
         TASK_ROLE_DELETE_CLUSTER,
@@ -671,12 +674,12 @@ def dataproc_kwargs(
             "project_id": action.config.project_id,
             "region": action.config.region,
             "cluster_name": action.config.cluster_name,
-            "impersonation_chain": action.impersonationChain,
+            "impersonation_chain": action.impersonation_chain,
         }
         if context.task_role == TASK_ROLE_CREATE_CLUSTER:
             cluster_config = copy.deepcopy(action.config.cluster_config or {})
-            if action.depsBucket:
-                cluster_config["config_bucket"] = action.depsBucket
+            if action.deps_bucket:
+                cluster_config["config_bucket"] = action.deps_bucket
             cluster_kwargs["cluster_config"] = cluster_config
             cluster_kwargs["labels"] = action.labels
         return cluster_kwargs
@@ -713,10 +716,10 @@ def dataproc_kwargs(
             "region": effective_action.region,
             "project_id": defaults.cloudDefault.project,
             "batch": batch_dict,
-            "impersonation_chain": effective_action.impersonationChain,
+            "impersonation_chain": effective_action.impersonation_chain,
             **extra_kwargs,
         }
-    is_ephemeral = effective_action.engine.clusterMode == "ephemeral"
+    is_ephemeral = effective_action.engine.cluster_mode == "ephemeral"
     job_dict, extra_kwargs = build_dataproc_job_payload(
         effective_action, run_id=run_id, **notebook_options
     )
@@ -732,7 +735,7 @@ def dataproc_kwargs(
             if is_ephemeral
             else defaults.cloudDefault.project
         ),
-        "impersonation_chain": effective_action.impersonationChain,
+        "impersonation_chain": effective_action.impersonation_chain,
         **extra_kwargs,
     }
 
@@ -745,10 +748,10 @@ def bq_dts_kwargs(
     """Builds runtime kwargs for BigQuery DTS start and sensor tasks."""
     dts_config = action.config
     dts_kwargs: dict[str, Any] = {
-        "transfer_config_id": dts_config.transferConfigId,
-        "project_id": dts_config.projectId or defaults.cloudDefault.project,
+        "transfer_config_id": dts_config.transfer_config_id,
+        "project_id": dts_config.project_id or defaults.cloudDefault.project,
         "location": dts_config.location or defaults.cloudDefault.region,
-        "impersonation_chain": dts_config.impersonationChain,
+        "impersonation_chain": dts_config.impersonation_chain,
     }
     if context.task_role != TASK_ROLE_DTS_SENSOR:
         dts_kwargs.update(resolve_bq_dts_time_kwargs(dts_config))
@@ -777,6 +780,7 @@ def ai_kwargs(
             "project_id": ai_config.project_id,
             "region": ai_config.location,
             "model": build_vertex_model_dict(action),
+            "impersonation_chain": ai_config.impersonation_chain,
         }
     if action.ai_action_type == "batch_inference":
         return {

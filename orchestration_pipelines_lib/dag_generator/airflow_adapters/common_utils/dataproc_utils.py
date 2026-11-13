@@ -106,7 +106,7 @@ def get_pyspark_batch_config(
 
     Raises:
         ValueError: If ``action.type == "notebook"`` and ``wrapper_uri`` is
-            missing or empty, or if ``outputUriPrefix`` is invalid.
+            missing or empty, or if ``output_uri_prefix`` is invalid.
     """
     pyspark_job = {}
 
@@ -115,7 +115,7 @@ def get_pyspark_batch_config(
             raise ValueError(
                 "wrapper_uri must be provided for notebook actions."
             )
-        output_uri_prefix = getattr(action, "outputUriPrefix", None)
+        output_uri_prefix = getattr(action, "output_uri_prefix", None)
         output_target = (
             _normalize_output_uri_prefix(output_uri_prefix)
             if output_uri_prefix
@@ -129,7 +129,7 @@ def get_pyspark_batch_config(
         pyspark_job = {
             "main_python_file_uri": wrapper_uri,
             "args": args,
-            "python_file_uris": action.pyFiles or [],
+            "python_file_uris": action.py_files or [],
         }
     else:
         args_list = []
@@ -139,7 +139,7 @@ def get_pyspark_batch_config(
 
         pyspark_job = {
             "main_python_file_uri": action.filename,
-            "python_file_uris": action.pyFiles or [],
+            "python_file_uris": action.py_files or [],
             "args": args_list,
         }
 

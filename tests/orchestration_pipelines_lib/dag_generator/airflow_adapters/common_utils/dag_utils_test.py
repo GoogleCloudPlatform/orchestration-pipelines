@@ -369,8 +369,8 @@ def test_build_dag_kwargs_with_retry_policy_sets_default_args_and_custom_key(
     )
 
     policy = RetryPolicyModel(
-        maxRetries=5,
-        fixedDelay=FixedDelayStrategyModel(retryDelay="2m"),
+        max_retries=5,
+        fixed_delay=FixedDelayStrategyModel(retry_delay="2m"),
     )
     pipeline_setup["pipeline"].defaults.retryPolicy = policy
     mock_emails_callback = MagicMock()
@@ -649,13 +649,13 @@ def dependencies_setup():
     task_down = MagicMock(name="downstream", set_upstream=MagicMock())
     tasks = {"up": task_up, "down": task_down}
 
-    mock_action_depends = MagicMock(dependsOn=["up"])
+    mock_action_depends = MagicMock(depends_on=["up"])
     mock_action_depends.name = "down"
 
-    mock_action_no_depends = MagicMock(dependsOn=None)
+    mock_action_no_depends = MagicMock(depends_on=None)
     mock_action_no_depends.name = "down"
 
-    mock_action_no_task = MagicMock(dependsOn=["up"])
+    mock_action_no_task = MagicMock(depends_on=["up"])
     mock_action_no_task.name = "missing"
 
     return {
@@ -717,7 +717,7 @@ def test_set_dependencies_with_unresolved_dependency_raises_value_error(
     """
     setup = dependencies_setup
     mock_action_depends = setup["mock_action_depends"]
-    mock_action_depends.dependsOn = ["missing_dep"]
+    mock_action_depends.depends_on = ["missing_dep"]
 
     with pytest.raises(
         ValueError,
@@ -1022,9 +1022,9 @@ def test_generate_with_actions_creates_tasks_and_sets_dependencies(
     mock_init_pipeline_context = MagicMock()
 
     class MockAction:
-        def __init__(self, name, dependsOn):
+        def __init__(self, name, depends_on):
             self.name = name
-            self.dependsOn = dependsOn
+            self.depends_on = depends_on
 
     action_a = MockAction("task_a", [])
     action_b = MockAction("task_b", ["task_a"])
@@ -1087,9 +1087,9 @@ def test_generate_with_missing_dependency_raises_value_error(
     """
 
     class MockAction:
-        def __init__(self, name, dependsOn):
+        def __init__(self, name, depends_on):
             self.name = name
-            self.dependsOn = dependsOn
+            self.depends_on = depends_on
 
     action_b = MockAction("task_b", ["task_a"])
     mock_pipeline.actions = [action_b]
@@ -1309,8 +1309,8 @@ def test_create_tasks_gates_output_harvesting_and_wires_kwargs_builder(
     referenced_static = types.SimpleNamespace(name="up_step")
     dynamic_action = types.SimpleNamespace(
         name="eph",
-        dependsOn=["up_step"],
-        dynamicBindings={"runIf": "outputs.up_step.value > 0"},
+        depends_on=["up_step"],
+        dynamic_bindings={"runIf": "outputs.up_step.value > 0"},
     )
     mock_pipeline.actions = [
         unreferenced_static,

@@ -375,11 +375,11 @@ def _attach_runtime_metadata(
 
 
 def _set_dependencies(tasks: dict[str, Any], action: "AnyAction"):
-    if not (action.dependsOn and action.name in tasks):
+    if not (action.depends_on and action.name in tasks):
         return
 
     current_task = tasks[action.name]
-    for dep_name in action.dependsOn:
+    for dep_name in action.depends_on:
         if dep_name not in tasks:
             raise ValueError(
                 f"Task {dep_name} being upstream dependency for "

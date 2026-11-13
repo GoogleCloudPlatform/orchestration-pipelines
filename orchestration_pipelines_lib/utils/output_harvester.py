@@ -240,7 +240,7 @@ def inject_dataproc_output_uri(
         return
 
     bucket = (
-        _extract_bucket(getattr(action_model, "depsBucket", None))
+        _extract_bucket(getattr(action_model, "deps_bucket", None))
         or _extract_bucket(
             getattr(action_model, "filename", None), require_gs=True
         )
@@ -601,7 +601,7 @@ def extract_and_pack_output(
         output_value, metadata = _extract_bigquery_output(
             operator,
             raw_result,
-            bool(getattr(action_model, "fetchOutputValue", False)),
+            bool(getattr(action_model, "fetch_output_value", False)),
             failed,
         )
     elif engine == "DATAPROC" or model_action_type in (

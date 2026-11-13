@@ -146,9 +146,9 @@ def test_build_cel_eval_context_merges_sources_and_pulls_selective_xcoms():
         dag=dag,
         _op_pipeline_model=_sample_pipeline(),
         _op_action_model=types.SimpleNamespace(
-            dependsOn=["skipped_up", "dp_step", "dts_up", "unused_dep"],
-            runIf="has(outputs.skipped_up) || outputs.dp_step.value.rows > 0",
-            dynamicBindings={"params.x": "outputs.dts_up.metadata.run_state"},
+            depends_on=["skipped_up", "dp_step", "dts_up", "unused_dep"],
+            run_if="has(outputs.skipped_up) || outputs.dp_step.value.rows > 0",
+            dynamic_bindings={"params.x": "outputs.dts_up.metadata.run_state"},
         ),
     )
     ev1 = types.SimpleNamespace(timestamp=None, extra={"tags": ["old"]})
@@ -310,7 +310,7 @@ def test_apply_dynamic_bindings_defaults_filtering_and_python_sync(tmp_path):
 
     def _builder(op, act, dflt, **_):
         if act.name == "py_step":
-            return {"op_kwargs": dict(act.config.opKwargs or {})}
+            return {"op_kwargs": dict(act.config.op_kwargs or {})}
         return {
             "project_id": dflt.cloudDefault.project,
             "location": act.config.location,
@@ -332,7 +332,7 @@ def test_apply_dynamic_bindings_defaults_filtering_and_python_sync(tmp_path):
         py_op, runtime_resolver.build_cel_eval_context(py_op, ctx)
     )
     assert py_op.op_kwargs == {"static_dt": "2026-10-22", "size": 120}
-    assert py_op._op_action_model.config.opKwargs == {
+    assert py_op._op_action_model.config.op_kwargs == {
         "static_dt": "2026-10-22",
         "size": 120,
     }
@@ -426,7 +426,7 @@ def test_reconvert_action_versioned_profiles_and_static_reuse(
         )
     assert "No operator kwargs builder registered" in caplog.text
     assert (
-        dyn_op._op_action_model.config.resourceProfile.runtimeConfig["version"]
+        dyn_op._op_action_model.config.resource_profile.runtime_config["version"]
         == "2.3"
     )
 
@@ -447,7 +447,7 @@ def test_reconvert_action_versioned_profiles_and_static_reuse(
         "resource_profile_name": "us-east1"
     }
     assert (
-        stat_op._op_action_model.config.resourceProfile.runtimeConfig["version"]
+        stat_op._op_action_model.config.resource_profile.runtime_config["version"]
         == "2.2"
     )
 
@@ -535,7 +535,7 @@ def test_reconvert_action_rejects_resource_profile_path_traversal(
     )
     ok_op = _apply(pipeline.actions[0], "gs://allowed-bkt/profiles/ok.yaml")
     assert (
-        ok_op._op_action_model.config.resourceProfile.runtimeConfig["version"]
+        ok_op._op_action_model.config.resource_profile.runtime_config["version"]
         == "2.4"
     )
     for sp in (str(root), iter([str(root)])):
@@ -574,7 +574,7 @@ def test_apply_bindings_idempotent_preserves_static_retry_and_deferred_resume(
     def _builder(_op, act, _dflt, **_):
         nonlocal builder_calls
         builder_calls += 1
-        return {"op_kwargs": dict(act.config.opKwargs or {})}
+        return {"op_kwargs": dict(act.config.op_kwargs or {})}
 
     class _Base:
         def resume_execution(self, next_method, next_kwargs, context):
@@ -600,7 +600,7 @@ def test_apply_bindings_idempotent_preserves_static_retry_and_deferred_resume(
     runtime_resolver.apply_dynamic_bindings(op, eval_ctx)
     runtime_resolver.apply_dynamic_bindings(op, eval_ctx)
     assert op.op_kwargs == {"static_dt": "2026-10-22", "size": 42}
-    assert op._op_action_model.retryPolicy.maxRetries == 3
+    assert op._op_action_model.retry_policy.max_retries == 3
 
     # AF2 (ti.next_method) and AF3 (ti._ti_context_from_server.next_method):
     # pre_execute skips run_if on resume and resume_execution skips re-binding.
@@ -677,7 +677,7 @@ def test_runtime_resolution_mixin_run_if_and_output_wrapping(caplog):
     static_op = _WrappedOp()
     static_op._op_pipeline_model = _sample_pipeline()
     static_op._op_action_model = types.SimpleNamespace(
-        name="static_task", type="script", dependsOn=["up_task"]
+        name="static_task", type="script", depends_on=["up_task"]
     )
     static_ctx = _make_ctx(conf={"num": 8.0})
     static_ctx["ti"].xcom_pull = lambda **_: (_ for _ in ()).throw(
@@ -690,18 +690,18 @@ def test_runtime_resolution_mixin_run_if_and_output_wrapping(caplog):
     op = _WrappedOp()
     op._op_pipeline_model = _sample_pipeline()
     op._op_action_model = types.SimpleNamespace(
-        name="py_task", type="script", runIf="parameters.flag"
+        name="py_task", type="script", run_if="parameters.flag"
     )
 
     with pytest.raises(AirflowSkipException, match="run_if"):
         op.pre_execute(_make_ctx(conf={"flag": False}))
     assert pre_calls == []
 
-    op._op_action_model.runIf = "parameters.num"
+    op._op_action_model.run_if = "parameters.num"
     with pytest.raises(TypeError, match="must evaluate to bool"):
         op.pre_execute(_make_ctx())
 
-    op._op_action_model.runIf = "parameters.flag"
+    op._op_action_model.run_if = "parameters.flag"
     run_ctx = _make_ctx(conf={"flag": True})
     run_ctx["ti"].xcom_push = lambda key, value: pushed.__setitem__(key, value)
     op.pre_execute(run_ctx)
