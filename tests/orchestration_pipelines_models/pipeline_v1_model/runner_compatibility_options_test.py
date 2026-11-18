@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for runner and version compatibility proto options."""
+"""Tests for runner and version compatibility proto options across the schema."""
 
 import re
 
@@ -29,28 +29,26 @@ from orchestration_pipelines_models.pipeline_v1_model.protos import (
     orchestration_pipeline_pb2,
     validation_pb2,
 )
+from orchestration_pipelines_models.pipeline_v1_model.runner_compatibility import (
+    SupportRules,
+)
 
 VERSION_REGEX = re.compile(
-    r"^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*))?$"
+    r"\A(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))?\Z"
 )
-SupportRules = tuple[tuple[str, str], ...]
 CollectedRules = dict[str, SupportRules]
 
 
 def _get_supported_on(field: FieldDescriptor) -> SupportRules:
-    """Returns supported_on entries for a field as (runner, min_version) tuples."""
-    entries = field.GetOptions().Extensions[validation_pb2.supported_on]
-    return tuple((entry.runner, entry.min_version) for entry in entries)
+    """Returns supported_on entries for a field without mutating upb options."""
+    return SupportRules.from_field(field) or SupportRules()
 
 
 def _get_enum_value_supported_on(
     enum_value: EnumValueDescriptor,
 ) -> SupportRules:
-    """Returns enum_value_supported_on entries as (runner, min_version) tuples."""
-    entries = enum_value.GetOptions().Extensions[
-        validation_pb2.enum_value_supported_on
-    ]
-    return tuple((entry.runner, entry.min_version) for entry in entries)
+    """Returns enum_value_supported_on entries without mutating upb options."""
+    return SupportRules.from_enum_value(enum_value) or SupportRules()
 
 
 def _collect_all_supported_on(
@@ -66,7 +64,7 @@ def _collect_all_supported_on(
             result[f"{msg_path}.{field.name}"] = entries
 
     for nested in descriptor.nested_types:
-        if not nested.GetOptions().map_entry:
+        if not nested.has_options or not nested.GetOptions().map_entry:
             result.update(_collect_all_supported_on(nested, msg_path))
 
     return result
@@ -78,7 +76,7 @@ def _collect_message_enums(
     """Recursively collects enum descriptors nested inside a message."""
     enums = list(descriptor.enum_types)
     for nested in descriptor.nested_types:
-        if not nested.GetOptions().map_entry:
+        if not nested.has_options or not nested.GetOptions().map_entry:
             enums.extend(_collect_message_enums(nested))
     return enums
 
@@ -315,24 +313,40 @@ def test_supported_on_entries_use_announced_runners_and_valid_versions() -> (
     all_annotations.update(_collect_all_enum_supported_on(file_descriptor))
 
     invalid_runners = [
-        (path, runner)
+        (path, entry.runner_name)
         for path, entries in all_annotations.items()
-        for runner, _ in entries
-        if runner not in valid_runners
+        for entry in entries
+        if entry.runner_name not in valid_runners
     ]
     invalid_versions = [
-        (path, min_version)
+        (path, entry.min_version)
         for path, entries in all_annotations.items()
-        for _, min_version in entries
-        if min_version and not VERSION_REGEX.match(min_version)
+        for entry in entries
+        if entry.min_version is not None
+        and not VERSION_REGEX.match(entry.min_version)
     ]
     duplicate_runners = [
         path
         for path, entries in all_annotations.items()
-        if len({runner for runner, _ in entries}) != len(entries)
+        if len({entry.runner_name for entry in entries}) != len(entries)
     ]
 
     assert all_annotations
     assert invalid_runners == []
     assert invalid_versions == []
     assert duplicate_runners == []
+
+
+def test_zero_enum_values_do_not_declare_supported_on() -> None:
+    """Forbids enum_value_supported_on on proto3 default zero enum values."""
+    enum_descriptors = _collect_all_enums(orchestration_pipeline_pb2.DESCRIPTOR)
+
+    invalid_zero_values = [
+        f"{enum_desc.full_name}.{value.name}"
+        for enum_desc in enum_descriptors
+        for value in enum_desc.values
+        if value.number == 0 and _get_enum_value_supported_on(value)
+    ]
+
+    assert enum_descriptors
+    assert invalid_zero_values == []

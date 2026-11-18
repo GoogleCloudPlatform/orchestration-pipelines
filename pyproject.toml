@@ -35,6 +35,7 @@ dependencies = [
     "google-cloud-aiplatform>=1.163.0",
     "apache-airflow-providers-cncf-kubernetes",
     "cel-python>=0.4.0",
+    "packaging",
 ]
 
 [project.license]
