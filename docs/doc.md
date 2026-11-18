@@ -50,27 +50,31 @@ workflows on Google Cloud. It is designed to:
 
 This is the entry point for a pipeline definition.
 
-| Field Name | Type | Required | Validation Rules | Description |
-| :--- | :--- | :--- | :--- | :--- |
-| `model_version` | `string` | **Yes** | | Version of the declarative model (e.g., `v1`). |
-| `pipeline_id` | `string` | **Yes** | `regex: ^[a-zA-Z0-9_-]+$`, `min_len: 1`, `max_len: 64` | Unique identifier for the pipeline. |
-| `description` | `string` | No | | Human-readable description. |
-| `runner` | `PipelineRunner` | **Yes** | `disallow_zero_enum: true` | The runner engine (must be `airflow`). |
-| `owner` | `string` | **Yes** | `regex: ^[a-zA-Z0-9_#-]+$`, `min_len: 1`, `max_len: 32` | Owner identifier (e.g. team name). |
-| `defaults` | `Defaults` | **Yes** | | Default GCP settings for the pipeline. |
-| `triggers` | `repeated Trigger` | No | | List of triggers (runs manually if empty). |
-| `actions` | `repeated Action` | **Yes** | `min_items: 1` | The tasks that make up the pipeline. |
-| `tags` | `repeated string` | No | `regex: ^[a-zA-Z0-9_-]{1,32}$` (implicit) | Tags for metadata and filtering. |
-| `notifications`| `Notification` | No | | Notification settings for success or failures. |
-| `parameters` | `map<string, Parameter>` | No | `map_key_regex: ^[a-zA-Z_][a-zA-Z0-9_]*$` | Runtime parameters (`string`, `number`, `boolean`, `array`) with `default`. |
+| Field Name | Type | Required | Supported On | Validation Rules | Description |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `model_version` | `string` | **Yes** | `airflow >= 2.9` | | Version of the declarative model (e.g., `v1`). |
+| `pipeline_id` | `string` | **Yes** | `airflow >= 2.9` | `regex: ^[a-zA-Z0-9_-]+$`, `min_len: 1`, `max_len: 64` | Unique identifier for the pipeline. |
+| `description` | `string` | No | `airflow >= 2.9` | | Human-readable description. |
+| `runner` | `PipelineRunner` | **Yes** | `airflow >= 2.9` | `disallow_zero_enum: true` | The runner engine (must be `airflow`). |
+| `owner` | `string` | **Yes** | `airflow >= 2.9` | `regex: ^[a-zA-Z0-9_#-]+$`, `min_len: 1`, `max_len: 32` | Owner identifier (e.g. team name). |
+| `defaults` | `Defaults` | **Yes** | `airflow` | | Default GCP settings for the pipeline (version checked on child fields). |
+| `triggers` | `repeated Trigger` | No | `airflow` | | List of triggers (runs manually if empty; version checked on child fields). |
+| `actions` | `repeated Action` | **Yes** | `airflow` | `min_items: 1` | The tasks that make up the pipeline (version checked on child fields). |
+| `tags` | `repeated string` | No | `airflow >= 2.9` | `regex: ^[a-zA-Z0-9_-]{1,32}$` (implicit) | Tags for metadata and filtering. |
+| `notifications` | `Notification` | No | `airflow >= 2.9` | | Notification settings for success or failures. |
+| `parameters` | `map<string, Parameter>` | No | `airflow >= 2.9` | `map_key_regex: ^[a-zA-Z_][a-zA-Z0-9_]*$` | Runtime parameters (`string`, `number`, `boolean`, `array`) with `default`. |
 
 ### 3.2. Defaults & Execution Config
 
 - **`Defaults`**:
+  - **Supported on**: `airflow >= 2.9` (for `project_id`, `location`,
+    `execution_config`, and `retry_policy`).
   - `project_id` (string, **Required**): Default GCP Project ID.
   - `location` (string, **Required**): Default GCP Region (e.g., `us-central1`).
   - `execution_config` (`ExecutionConfig`, **Required**): Execution-related
     defaults.
+  - `retry_policy` (`RetryPolicy`, optional): Pipeline-level default retry
+    policy (see Section 3.5).
 - **`ExecutionConfig`**:
   - `retries` (int32): Number of retries for actions (must be >= 0, default is
     0).
@@ -82,6 +86,7 @@ A pipeline can be triggered by external events or schedules.
 - **`Trigger`**: A wrapper message using `oneof` to support different trigger
   types. Currently supports `ScheduleTrigger`.
 - **`ScheduleTrigger`**:
+  - **Supported on**: `airflow >= 2.9`
   - `interval` (string, **Required**): Cron expression defining the schedule.
   - `start_time` (string, **Required**): Naive ISO 8601 timestamp without a
     timezone suffix or offset (e.g., `2026-01-01T00:00:00`); use `timezone` to
@@ -161,7 +166,9 @@ All actions support a `trigger_rule` (enum `TriggerRule`, defaults to
 
 Runs a Python function on the local Airflow worker.
 
-- **Engine**: `local` (`LocalEngine`) - runs in the Airflow worker environment.
+- **Supported on**: `airflow >= 2.9`
+- **Engine**: `local` (`LocalEngine`, supported on `airflow >= 2.9`) - runs in
+  the Airflow worker environment.
 - **Key Fields**:
   - `main_file_path` (string, **Required**): Path to the Python file.
   - `python_callable` (string, **Required**): Name of the function to execute.
@@ -179,9 +186,12 @@ Runs a Python function on the local Airflow worker.
 
 Runs a PySpark script on Dataproc.
 
+- **Supported on**: `airflow >= 2.9`
 - **Engine**: `PysparkEngine` (**Required**, `oneof`):
-  - `dataproc_on_gce`: Existing or ephemeral Dataproc GCE Cluster.
-  - `dataproc_serverless`: Dataproc Serverless Batch.
+  - `dataproc_on_gce` (supported on `airflow >= 2.9`): Existing or ephemeral
+    Dataproc GCE Cluster.
+  - `dataproc_serverless` (supported on `airflow >= 2.9`): Dataproc Serverless
+    Batch.
 - **Key Fields**:
   - `main_file_path` (string, **Required**): Path to the main `.py` script.
   - `archive_uris` (`repeated string`): Tarballs/zips to unpack in the executor.
@@ -201,9 +211,12 @@ Runs a PySpark script on Dataproc.
 
 Executes a Jupyter Notebook (`.ipynb`) on Dataproc.
 
+- **Supported on**: `airflow >= 2.9`
 - **Engine**: `NotebookEngine` (**Required**, `oneof`):
-  - `dataproc_on_gce`: Existing or ephemeral Dataproc GCE Cluster.
-  - `dataproc_serverless`: Dataproc Serverless Batch.
+  - `dataproc_on_gce` (supported on `airflow >= 2.9`): Existing or ephemeral
+    Dataproc GCE Cluster.
+  - `dataproc_serverless` (supported on `airflow >= 2.9`): Dataproc Serverless
+    Batch.
 - **Key Fields**:
   - `main_file_path` (string, **Required**): Path to the `.ipynb` file.
   - `archive_uris` (`repeated string`): Resources to unpack.
@@ -224,10 +237,13 @@ Executes a Jupyter Notebook (`.ipynb`) on Dataproc.
 
 Executes SQL queries on BigQuery or Spark.
 
+- **Supported on**: `airflow >= 2.9`
 - **Engine**: `SqlEngine` (**Required**, `oneof`):
-  - `bigquery`: Runs on BigQuery.
-  - `dataproc_serverless`: Runs on Spark SQL (Serverless).
-  - `dataproc_on_gce`: Runs on Spark SQL (GCE Cluster).
+  - `bigquery` (supported on `airflow >= 2.9`): Runs on BigQuery.
+  - `dataproc_serverless` (supported on `airflow >= 2.9`): Runs on Spark SQL
+    (Serverless).
+  - `dataproc_on_gce` (supported on `airflow >= 2.9`): Runs on Spark SQL (GCE
+    Cluster).
 - **Key Fields**:
   - `query` (`Query`, **Required**, `oneof`):
     - `inline`: The SQL query string directly in YAML.
@@ -254,10 +270,11 @@ Executes SQL queries on BigQuery or Spark.
 
 Orchestrates third-party transformation frameworks.
 
+- **Supported on**: `airflow >= 2.9`
 - **Framework**: `PipelineFramework` (**Required**, `oneof`):
   - `dbt`: Runs dbt Core.
-    - `airflow_worker` (`DbtAirflowExecution`): Executes locally on the Airflow
-      worker.
+    - `airflow_worker` (`DbtAirflowExecution`, supported on `airflow >= 2.9`):
+      Executes locally on the Airflow worker.
       - `project_directory_path` (string, **Required**): Path to dbt project.
       - `select_models` (`repeated string`): **[DEPRECATED]** Models to run
         (equivalent to `--select`). Use `invocations` instead.
@@ -319,15 +336,15 @@ Orchestrates third-party transformation frameworks.
         accepts the job (defaults to `true`; set to `false` to wait for
         completion).
   - `dataform`: Runs Dataform.
-    - `dataform_service` (`DataformServiceExecution`): Executes via GCP Dataform
-      API.
+    - `dataform_service` (`DataformServiceExecution`, supported on
+      `airflow >= 2.9`): Executes via GCP Dataform API.
       - `repository_id` (string, **Required**): Dataform repository resource
         name.
       - `project_id` / `location` (string): Optional overrides.
       - `workflow_invocation` (`google.protobuf.Struct`): Additional invocation
         configs.
-    - `airflow_worker` (`DataformAirflowExecution`): Runs Dataform CLI on
-      Airflow worker.
+    - `airflow_worker` (`DataformAirflowExecution`, supported on
+      `airflow >= 2.9`): Runs Dataform CLI on Airflow worker.
       - `project_directory_path` (string, **Required**): Path to Dataform
         project.
 - **Key Fields**:
@@ -346,6 +363,7 @@ Orchestrates third-party transformation frameworks.
 Handles data ingestion tasks. Currently supports BigQuery Data Transfer Service
 (DTS).
 
+- **Supported on**: `airflow >= 2.9`
 - **Config**: `BigQueryDtsSpec` (`oneof`):
   - `transfer_config_id` (string, **Required**): Resource name of the DTS
     transfer config.
@@ -363,6 +381,7 @@ Handles data ingestion tasks. Currently supports BigQuery Data Transfer Service
 
 Triggers another Orchestration Pipeline.
 
+- **Supported on**: `airflow >= 2.9`
 - **Key Fields**:
   - `pipeline_id` (string, **Required**): ID of the target pipeline to trigger.
   - `bundle_id` (string): Version/Bundle ID of the target pipeline. Defaults to
@@ -379,6 +398,7 @@ Triggers another Orchestration Pipeline.
 Handles machine learning and AI tasks. Supports model uploading and batch
 inference on Vertex AI via `AgentPlatform`.
 
+- **Supported on**: `airflow >= 2.9`
 - `labels` (`map<string, string>`, optional): Custom labels for the AI action.
   For model upload, passed to the Airflow operator via the model definition; for
   batch inference, passed to the batch prediction job.
@@ -413,7 +433,7 @@ inference on Vertex AI via `AgentPlatform`.
     - `impersonation_chain` (`repeated string`, optional): Service account
       impersonation chain for the batch prediction job.
   - `create_and_run_custom_job` (`AgentPlatformCreateAndRunCustomJob`,
-    `oneof type`):
+    `oneof type`, supported on `airflow >= 2.11`):
     *Note: This action is only supported on Airflow versions compatible with
     `apache-airflow-providers-google>=22.5.0`. Check details in
     [Limitations](./limitations.md).*
@@ -433,6 +453,7 @@ inference on Vertex AI via `AgentPlatform`.
 Instantiates and executes an arbitrary Apache Airflow operator within the
 pipeline.
 
+- **Supported on**: `airflow >= 2.9`
 - **Key Fields**:
   - `operator_class` (string, **Required**): Fully qualified Python path to the
     Airflow operator class (e.g., `airflow.operators.bash.BashOperator`,
@@ -521,6 +542,19 @@ The framework enforces strict validation using custom Proto annotations.
 - `map_key_regex` (string): Map key must match the regex pattern.
 - `map_value_regex` (string): Map value must match the regex pattern.
 - `is_parameterizable` (bool): Field accepts runtime `${ ... }` CEL expressions.
+- `supported_on` (`repeated RunnerSupport`): Explicit list of runners and
+  optional minimum runtime versions (`RunnerSupport.runner`,
+  `RunnerSupport.min_version`; empty `min_version` supports all versions of
+  that runner) where a field is supported. Top-level fields without
+  `supported_on` are unsupported by default; unannotated nested fields inherit
+  the allowed runners of their nearest annotated ancestor, and explicit child
+  annotations can only narrow (never widen) compatibility relative to
+  ancestors.
+- `enum_value_supported_on` (`repeated RunnerSupport`): Explicit list of
+  runners and optional minimum runtime versions (`RunnerSupport.runner`,
+  `RunnerSupport.min_version`) where an enum value is supported. Inherits the
+  containing field's compatibility and can only narrow it relative to
+  ancestors.
 
 ---
 
