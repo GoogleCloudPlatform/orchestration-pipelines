@@ -46,6 +46,57 @@ changes**, you must submit an AIP before writing the implementation code:
 4. **Implementation**: Only after the AIP is merged should you open a separate
    PR with the implementation code referencing the approved AIP.
 
+## Schema Changes & Runner Compatibility
+
+Capabilities in `orchestration_pipeline.proto` (under
+`orchestration_pipelines_models/pipeline_v1_model/protos/`) use explicit opt-in
+compatibility annotations defined in `validation.proto`:
+
+- `(pipeline_models.validation.supported_on)` on all top-level
+  `OrchestrationPipeline` fields, all `Defaults` fields, top-level capability
+  roots (triggers, actions, engines, and framework execution branches), and any
+  child field with narrower runner or version support. Structural containers
+  (`defaults`, `triggers`, `actions`) omit `min_version` so version checks
+  report specific child branches. Unannotated nested fields inherit the allowed
+  runners of their nearest annotated ancestor, and explicit child annotations
+  can only narrow (never widen) compatibility relative to ancestors.
+- `(pipeline_models.validation.enum_value_supported_on)` on non-zero enum
+  values with narrower runner or version support than their containing field
+  (zero enum values must not declare `enum_value_supported_on`).
+
+A capability is treated as unsupported on a runner or runtime version until it
+is explicitly listed in `supported_on` (or `enum_value_supported_on`) and
+verified with end-to-end (E2E) tests. Schema tests also enforce that every
+`runner` is declared in `enum PipelineRunner`, no `runner` is duplicated on the
+same field or enum value, and `min_version` (when set) uses strict
+`major.minor[.patch]` syntax without leading zeros or pre-release/build tags.
+
+### Adding a New DSL Property or Enum Value
+
+1. Implement the feature in the target runner(s) and add E2E test coverage.
+2. In `orchestration_pipeline.proto`, annotate the new field (or capability
+   root) with `supported_on`, or the new non-zero enum value with
+   `enum_value_supported_on`, listing only the runner(s) and `min_version`
+   where E2E tests pass (for example,
+   `{ runner: "airflow", min_version: "3.0" }`).
+3. Recompile the generated Python protobuf modules with
+   `make proto-pipeline-v1` and verify unit tests pass, including checks under
+   `tests/orchestration_pipelines_models/pipeline_v1_model/`
+   (`runner_compatibility_options_test.py` and `runner_compatibility_test.py`).
+4. Update [docs/doc.md](docs/doc.md) to reflect the runner and minimum version
+   requirements.
+
+### Enabling an Existing Property on a New Runner or Version
+
+1. Implement support for the property in the target runner or runtime version
+   and verify it with E2E tests.
+2. If adding a new runner, declare it in `enum PipelineRunner` in
+   `orchestration_pipeline.proto`. Append the newly validated `RunnerSupport`
+   entry (or update `min_version`) in the field's `supported_on` or enum
+   value's `enum_value_supported_on` option, then run `make proto-pipeline-v1`.
+3. Update [docs/doc.md](docs/doc.md) and compatibility tests to reflect the
+   expanded support.
+
 ## Local Development & Code Preparation
 
 ### Prerequisites
