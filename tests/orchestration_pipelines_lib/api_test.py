@@ -1121,3 +1121,129 @@ def test_validate_and_generate_cross_task_examples(
     dag = globals_dict[expected_dag_id]
     assert isinstance(dag, DAG)
     assert expected_tasks.issubset(set(dag.task_dict))
+
+
+def test_generate_and_execute_notebook_dynamic_output_uri_prefix_e2e(
+    tmp_path, monkeypatch
+) -> None:
+    """Tests e2e YAML -> DAG -> upstream XCom -> Notebook pre_execute -> run_notebook."""
+    from orchestration_pipelines_lib import run_notebook
+    from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils import (
+        gcs_utils,
+    )
+
+    monkeypatch.setenv("GCS_BUCKET", "composer-bkt")
+    monkeypatch.setenv("DAGS_FOLDER", str(tmp_path))
+    monkeypatch.setattr(
+        file_manager.FileManager, "get_blob_reference", lambda _self, p: p
+    )
+    (tmp_path / "producer.py").write_text(
+        "def make_dest(team): return {'folder': f'reports/{team}'}\n",
+        encoding="utf-8",
+    )
+    yaml_path = tmp_path / "e2e-notebook-output.yml"
+    yaml_path.write_text(
+        textwrap.dedent(
+            """\
+            modelVersion: "1.0"
+            pipelineId: e2e-notebook-output
+            owner: data-eng
+            runner: airflow
+            defaults: {projectId: demo-proj, location: us-central1}
+            parameters:
+              archive_bucket: {type: string, default: default-archive-bkt}
+              team: {type: string, default: core}
+            actions:
+              - python:
+                  name: prep_dest
+                  mainFilePath: producer.py
+                  pythonCallable: make_dest
+                  opKwargs: {team: "${parameters.team}"}
+                  engine: {local: {}}
+              - notebook:
+                  name: run_report
+                  dependsOn: [prep_dest]
+                  mainFilePath: gs://code-bkt/monthly_report.ipynb
+                  outputUriPrefix: "${'gs://' + parameters.archive_bucket + '/' + outputs.prep_dest.value.folder + '/' + run.trigger_date + '/'}"
+                  params: {team: "${parameters.team}"}
+                  engine:
+                    dataprocServerless:
+                      resourceProfile: {inline: {}}
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    api.validate(str(yaml_path))
+    globals_dict: dict[str, Any] = {}
+    with (
+        patch.object(
+            gcs_utils,
+            "get_run_notebook_gcs_path",
+            return_value="gs://composer-bkt/data/run_notebook.py",
+        ),
+        patch.object(gcs_utils, "upload_run_notebook_if_needed"),
+    ):
+        api.generate("e2e-notebook-output.yml", globals_dict, str(tmp_path))
+    dag = globals_dict["e2e-notebook-output"]
+
+    xcoms: dict[str, Any] = {}
+    task_instance = types.SimpleNamespace(
+        try_number=1,
+        xcom_pull=lambda task_ids=None, key=None: xcoms.get(task_ids),
+        xcom_push=lambda key=None, value=None: None,
+    )
+    exec_context: dict[str, Any] = {
+        "dag": dag,
+        "run_id": "manual__1",
+        "dag_run": types.SimpleNamespace(
+            run_id="manual__1",
+            logical_date=datetime(2026, 11, 26, tzinfo=pytz.UTC),
+            conf={"archive_bucket": "prod-notebooks-bkt", "team": "ml"},
+        ),
+        "ti": task_instance,
+        "task_instance": task_instance,
+        "params": {},
+    }
+
+    prep_task = dag.task_dict["prep_dest"].prepare_for_execution()
+    exec_context["task"] = prep_task
+    prep_task.pre_execute(exec_context)
+    xcoms["prep_dest"] = prep_task.execute(exec_context)
+
+    notebook_task = dag.task_dict["run_report"].prepare_for_execution()
+    exec_context["task"] = notebook_task
+    notebook_task.pre_execute(exec_context)
+    notebook_args = notebook_task.batch["pyspark_batch"]["args"]
+    assert notebook_args == [
+        "gs://code-bkt/monthly_report.ipynb",
+        "gs://prod-notebooks-bkt/reports/ml/2026-11-26",
+        "manual__1",
+        '{"team": "ml"}',
+    ]
+
+    executed_call: dict[str, Any] = {}
+    fake_papermill = types.SimpleNamespace(
+        execute_notebook=lambda input_path, output_path, parameters=None, kernel_name=None: (
+            executed_call.update(
+                {
+                    "input_path": input_path,
+                    "output_path": output_path,
+                    "parameters": parameters,
+                    "kernel_name": kernel_name,
+                }
+            )
+        )
+    )
+    with patch.dict("sys.modules", {"papermill": fake_papermill}):
+        run_notebook.main(notebook_args)
+
+    assert executed_call == {
+        "input_path": "gs://code-bkt/monthly_report.ipynb",
+        "output_path": (
+            "gs://prod-notebooks-bkt/reports/ml/2026-11-26/"
+            "monthly_report-output-manual__1.ipynb"
+        ),
+        "parameters": {"team": "ml"},
+        "kernel_name": "python3",
+    }

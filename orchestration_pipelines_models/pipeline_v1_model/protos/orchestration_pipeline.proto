@@ -487,7 +487,8 @@ message NotebookAction {
   // Optional GCS URI prefix (e.g., "gs://my-bucket/notebooks/outputs") for
   // archiving executed notebooks.
   string output_uri_prefix = 16 [
-    (pipeline_models.validation.regex) = "^gs://[^/\\s]+(/.*)?$"
+    (pipeline_models.validation.regex) = "^gs://[^/\\s]+(/.*)?$",
+    (pipeline_models.validation.is_parameterizable) = true
   ];
 }
 

@@ -617,6 +617,7 @@ def _resolve_dataproc_runtime_action(
     current_args: Sequence[Any],
 ) -> DataprocOperatorActionModel:
     aligned_params = _align_map_order(context.base_action.params, action.params)
+    effective_output_prefix = action.outputUriPrefix
     if action.type == "notebook":
         try:
             rendered_params = (
@@ -632,6 +633,14 @@ def _resolve_dataproc_runtime_action(
                 f"Failed to parse rendered notebook params JSON for task "
                 f"'{task_name}': {err}"
             ) from err
+        if (
+            "output_uri_prefix" not in context.action_paths
+            and action.outputUriPrefix
+            and len(current_args) > 1
+            and isinstance(current_args[1], str)
+            and current_args[1].startswith("gs://")
+        ):
+            effective_output_prefix = current_args[1]
     else:
         rendered_params = _parse_pyspark_args(current_args)
 
@@ -642,7 +651,9 @@ def _resolve_dataproc_runtime_action(
         if aligned_params
         else None
     )
-    return dataclasses.replace(action, params=merged_params)
+    return dataclasses.replace(
+        action, params=merged_params, outputUriPrefix=effective_output_prefix
+    )
 
 
 def dataproc_kwargs(

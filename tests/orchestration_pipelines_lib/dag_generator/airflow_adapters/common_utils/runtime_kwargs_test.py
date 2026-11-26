@@ -299,6 +299,7 @@ def test_dataproc_serverless_pyspark_and_notebook_runtime_binding(
             name: dp_nb
             mainFilePath: gs://code-bkt/nb.ipynb
             stagingBucket: stage-bkt
+            outputUriPrefix: "${'gs://out-' + parameters.tbl + '/runs/'}"
             params: {dt: "{{ ds }}", k: "${parameters.tbl}"}
             engine:
               dataprocServerless:
@@ -320,6 +321,10 @@ def test_dataproc_serverless_pyspark_and_notebook_runtime_binding(
         == "stage-orders"
     )
     assert tasks["dp_nb"].region == "europe-west1"
+    assert (
+        tasks["dp_nb"].batch["pyspark_batch"]["args"][1]
+        == "gs://out-orders/runs"
+    )
     assert tasks["dp_nb"].batch["pyspark_batch"]["args"][2] == "run_2026_01"
     assert json.loads(tasks["dp_nb"].batch["pyspark_batch"]["args"][3]) == {
         "dt": "2026-10-22",
@@ -916,3 +921,102 @@ def test_build_bq_configuration_defers_jinja_destination_part(
         "datasetId": dataset_expr,
         "tableId": "orders",
     }
+
+
+def test_notebook_output_uri_prefix_gce_fallback_jinja_and_validation(
+    tmp_path, monkeypatch
+):
+    """Tests Notebook outputUriPrefix across GCE modes, empty fallback, Jinja, and invalid URIs."""
+    (tmp_path / "svl.yaml").write_text(
+        "definition: {runtimeConfig: {version: '2.2'}}", encoding="utf-8"
+    )
+    (tmp_path / "gce.yaml").write_text(
+        "definition: {config: {gceClusterConfig: {zoneUri: us-central1-a}}}",
+        encoding="utf-8",
+    )
+    tasks = _run_pipeline_pre_execute(
+        tmp_path,
+        monkeypatch,
+        """\
+        - airflowTask:
+            name: upstream
+            operatorClass: airflow.operators.empty.EmptyOperator
+        - notebook:
+            name: nb_gce_existing
+            dependsOn: [upstream]
+            mainFilePath: gs://code-bkt/nb.ipynb
+            outputUriPrefix: "${outputs.upstream.value.prefix}"
+            engine:
+              dataprocOnGce:
+                existingCluster: {clusterName: c1, location: us-central1}
+        - notebook:
+            name: nb_gce_ephemeral
+            mainFilePath: gs://code-bkt/nb.ipynb
+            outputUriPrefix: "${'gs://' + parameters.proj + '/eph/'}"
+            engine:
+              dataprocOnGce:
+                ephemeralCluster:
+                  clusterName: eph-c1
+                  resourceProfile: {path: gce.yaml}
+        - notebook:
+            name: nb_empty_fallback
+            mainFilePath: gs://code-bkt/nb.ipynb
+            outputUriPrefix: "${parameters.empty_prefix}"
+            engine:
+              dataprocServerless: {resourceProfile: {path: svl.yaml}}
+        - notebook:
+            name: nb_static_jinja_dyn_params
+            dependsOn: [upstream]
+            mainFilePath: gs://code-bkt/nb.ipynb
+            outputUriPrefix: "gs://static-bkt/{{ ds }}/nb/"
+            params: "${outputs.upstream.value.nb_params}"
+            engine:
+              dataprocServerless: {resourceProfile: {path: svl.yaml}}
+        """,
+        parameters_yaml='empty_prefix: {type: string, default: ""}\n',
+        xcoms={
+            "upstream": {
+                "value": {
+                    "prefix": "gs://upstream-bkt/archived///",
+                    "nb_params": {"k": "v"},
+                },
+                "metadata": {},
+            }
+        },
+    )
+    assert (
+        tasks["nb_gce_existing"].job["pyspark_job"]["args"][1]
+        == "gs://upstream-bkt/archived"
+    )
+    assert (
+        tasks["nb_gce_ephemeral.nb_gce_ephemeral_submit_job"].job[
+            "pyspark_job"
+        ]["args"][1]
+        == "gs://resolved-proj/eph"
+    )
+    assert (
+        tasks["nb_empty_fallback"].batch["pyspark_batch"]["args"][1]
+        == "composer-bkt"
+    )
+    jinja_args = tasks["nb_static_jinja_dyn_params"].batch["pyspark_batch"][
+        "args"
+    ]
+    assert jinja_args[1] == "gs://static-bkt/2026-10-22/nb"
+    assert jinja_args[2] == "run_2026_01"
+    assert json.loads(jinja_args[3]) == {"k": "v"}
+
+    for bad_uri in ("gs://", "not-a-gcs-uri"):
+        with pytest.raises(ValueError, match="output_uri_prefix"):
+            _run_pipeline_pre_execute(
+                tmp_path,
+                monkeypatch,
+                """\
+                - notebook:
+                    name: nb_invalid_prefix
+                    mainFilePath: gs://code-bkt/nb.ipynb
+                    outputUriPrefix: "${parameters.bad}"
+                    engine:
+                      dataprocServerless: {resourceProfile: {path: svl.yaml}}
+                """,
+                parameters_yaml=f'bad: {{type: string, default: "{bad_uri}"}}\n',
+            )

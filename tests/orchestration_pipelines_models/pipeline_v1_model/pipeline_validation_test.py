@@ -1630,5 +1630,30 @@ def test_validate_parameter_name_and_indexed_segment_reject_trailing_newline(
         PipelineValidator.validate(base_pipeline)
 
 
+def test_notebook_action_parameterizable_output_uri_prefix(base_pipeline):
+    """Tests NotebookAction.output_uri_prefix supports dynamic CEL bindings."""
+    base_pipeline.actions.append(
+        _make_notebook_action(
+            output_uri_prefix="",
+            depends_on=["step_1"],
+            dynamic_bindings={
+                "output_uri_prefix": (
+                    "'gs://bkt-' + parameters.env + '/' + outputs.step_1.value.dir"
+                )
+            },
+        )
+    )
+    PipelineValidator.validate(base_pipeline)
+
+    base_pipeline.actions[-1].notebook.dynamic_bindings[
+        "output_uri_prefix"
+    ] = "parameters.undefined_param"
+    with pytest.raises(
+        ValueError,
+        match=r"actions\[2\]\.notebook\.output_uri_prefix.*undefined parameter 'undefined_param'",
+    ):
+        PipelineValidator.validate(base_pipeline)
+
+
 if __name__ == "__main__":
     unittest.main()

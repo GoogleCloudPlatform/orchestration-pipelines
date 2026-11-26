@@ -197,6 +197,7 @@ class TestProtoFieldAttributes(unittest.TestCase):
             "NotebookAction.params",
             "NotebookAction.labels",
             "NotebookAction.run_if",
+            "NotebookAction.output_uri_prefix",
             "SqlAction.execution_timeout",
             "SqlAction.params",
             "SqlAction.labels",
