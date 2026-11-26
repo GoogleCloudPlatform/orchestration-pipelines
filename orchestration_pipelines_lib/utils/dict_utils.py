@@ -129,42 +129,50 @@ def _coerce_string_maps(data: Any, descriptor: Descriptor) -> Any:
     """Coerces values targeting `map<string, string>` proto fields to `str`."""
     if not isinstance(data, Mapping):
         return data
-    out: dict[str, Any] = {}
-    for key, val in data.items():
+    coerced: dict[str, Any] = {}
+    for key, value in data.items():
         field = PipelineValidator.find_field(descriptor, key)
-        if field is None or val is None:
-            out[key] = val
+        if field is None or value is None:
+            coerced[key] = value
         elif PipelineValidator.is_map_field(field):
-            val_field = field.message_type.fields_by_name["value"]
-            if val_field.type == FieldDescriptor.TYPE_STRING and isinstance(
-                val, Mapping
+            value_field = field.message_type.fields_by_name["value"]
+            if value_field.type == FieldDescriptor.TYPE_STRING and isinstance(
+                value, Mapping
             ):
-                out[key] = {
-                    k: _coerce_string_map_entry(key, k, v)
-                    for k, v in val.items()
+                coerced[key] = {
+                    entry_key: _coerce_string_map_entry(
+                        key, entry_key, entry_val
+                    )
+                    for entry_key, entry_val in value.items()
                 }
-            elif val_field.type == FieldDescriptor.TYPE_MESSAGE and isinstance(
-                val, Mapping
+            elif (
+                value_field.type == FieldDescriptor.TYPE_MESSAGE
+                and isinstance(value, Mapping)
             ):
-                out[key] = {
-                    k: _coerce_string_maps(v, val_field.message_type)
-                    for k, v in val.items()
+                coerced[key] = {
+                    entry_key: _coerce_string_maps(
+                        entry_val, value_field.message_type
+                    )
+                    for entry_key, entry_val in value.items()
                 }
             else:
-                out[key] = val
+                coerced[key] = value
         elif (
             field.type == FieldDescriptor.TYPE_MESSAGE
             and not PipelineValidator.is_struct_field(field)
         ):
-            sub_desc = field.message_type
-            out[key] = (
-                [_coerce_string_maps(item, sub_desc) for item in val]
-                if isinstance(val, list)
-                else _coerce_string_maps(val, sub_desc)
+            message_descriptor = field.message_type
+            coerced[key] = (
+                [
+                    _coerce_string_maps(item, message_descriptor)
+                    for item in value
+                ]
+                if isinstance(value, list)
+                else _coerce_string_maps(value, message_descriptor)
             )
         else:
-            out[key] = val
-    return out
+            coerced[key] = value
+    return coerced
 
 
 def dict_to_struct(
@@ -286,12 +294,12 @@ def set_proto_path(message: Message, dotted_path: str, value: Any) -> None:
     indexed = parse_indexed_segment(head)
     field = message.DESCRIPTOR.fields_by_name[indexed[0] if indexed else head]
     if indexed:
-        elem_idx = indexed[1][0]
-        seq = getattr(message, field.name)
+        element_index = indexed[1][0]
+        repeated_values = getattr(message, field.name)
         if tail:
-            set_proto_path(seq[elem_idx], tail, value)
+            set_proto_path(repeated_values[element_index], tail, value)
         elif field.message_type is None:
-            seq[elem_idx] = _coerce_proto_scalar(value, field)
+            repeated_values[element_index] = _coerce_proto_scalar(value, field)
         else:
             raise TypeError(
                 f"Indexed message field '{head}' requires a subfield path."
@@ -312,27 +320,29 @@ def set_proto_path(message: Message, dotted_path: str, value: Any) -> None:
             )
         if is_map:
             map_field = getattr(message, field.name)
-            val_desc = field.message_type.fields_by_name["value"]
+            value_descriptor = field.message_type.fields_by_name["value"]
             if not tail:
                 map_field.clear()
-                for k, v in value.items():
-                    map_field[str(k)] = _coerce_proto_scalar(v, val_desc)
+                for entry_key, entry_val in value.items():
+                    map_field[str(entry_key)] = _coerce_proto_scalar(
+                        entry_val, value_descriptor
+                    )
             else:
-                map_field[tail] = _coerce_proto_scalar(value, val_desc)
+                map_field[tail] = _coerce_proto_scalar(value, value_descriptor)
             return
 
         if is_struct:
-            struct_msg = getattr(message, field.name)
-            current = struct_to_dict(struct_msg) or {}
+            struct_message = getattr(message, field.name)
+            current_dict = struct_to_dict(struct_message) or {}
             if not tail:
-                current = harvester.normalize_json_value(dict(value))
+                current_dict = harvester.normalize_json_value(dict(value))
             else:
                 set_nested_path(
-                    current, tail, harvester.normalize_json_value(value)
+                    current_dict, tail, harvester.normalize_json_value(value)
                 )
-            struct_msg.Clear()
-            if current:
-                ParseDict(current, struct_msg)
+            struct_message.Clear()
+            if current_dict:
+                ParseDict(current_dict, struct_message)
             return
 
         if tail:

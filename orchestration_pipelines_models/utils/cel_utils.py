@@ -19,6 +19,7 @@ import functools
 import re
 import warnings
 from dataclasses import dataclass
+from typing import NamedTuple
 
 ALLOWED_RUN_FIELDS = frozenset({"id", "trigger_time", "trigger_date"})
 ALLOWED_ACTION_OUTPUT_FIELDS = frozenset({"value", "metadata"})
@@ -81,27 +82,43 @@ def _check_outputs_dot_ref(
     return f'outputs["{action_id}"]'
 
 
-def _iter_dollar_spans(value: str) -> list[tuple[int, int, bool, str]]:
-    """Scans '${...}' spans, returning (start, end, closed, inner)."""
-    spans: list[tuple[int, int, bool, str]] = []
-    idx = 0
-    while (start := value.find("${", idx)) != -1:
+class _DollarSpan(NamedTuple):
+    """Scanned `${...}` span bounds and extracted inner expression."""
+
+    start: int
+    end: int
+    is_closed: bool
+    inner_expr: str
+
+
+def _iter_dollar_spans(value: str) -> list[_DollarSpan]:
+    """Scans `${...}` spans in `value`, ignoring braces inside string quotes."""
+    spans: list[_DollarSpan] = []
+    search_start = 0
+    while (start := value.find("${", search_start)) != -1:
         masked_tail = _SPAN_MASK_RE.sub(
             lambda m: " " * len(m.group(0)), value[start + 2 :]
         )
-        depth, offset = 1, 0
-        while offset < len(masked_tail) and depth > 0:
+        brace_depth = 1
+        offset = 0
+        while offset < len(masked_tail) and brace_depth > 0:
             char = masked_tail[offset]
-            depth += (char == "{") - (char == "}")
+            if char == "{":
+                brace_depth += 1
+            elif char == "}":
+                brace_depth -= 1
             offset += 1
-        pos, closed = start + 2 + offset, depth == 0
-        spans.append((start, pos, closed, value[start + 2 : pos - closed]))
-        idx = pos
+        span_end = start + 2 + offset
+        is_closed = brace_depth == 0
+        inner_end = span_end - 1 if is_closed else span_end
+        inner_expr = value[start + 2 : inner_end]
+        spans.append(_DollarSpan(start, span_end, is_closed, inner_expr))
+        search_start = span_end
     return spans
 
 
-def _span_has_cel_root(inner: str) -> bool:
-    return bool(_CEL_ROOT_RE.search(_CLOSED_STRING_RE.sub("''", inner)))
+def _span_has_cel_root(inner_expr: str) -> bool:
+    return bool(_CEL_ROOT_RE.search(_CLOSED_STRING_RE.sub("''", inner_expr)))
 
 
 def has_cel_reference(value: str) -> bool:
@@ -110,7 +127,8 @@ def has_cel_reference(value: str) -> bool:
         isinstance(value, str)
         and "${" in value
         and any(
-            _span_has_cel_root(inner) for *_, inner in _iter_dollar_spans(value)
+            _span_has_cel_root(span.inner_expr)
+            for span in _iter_dollar_spans(value)
         )
     )
 
@@ -124,22 +142,23 @@ def extract_cel_expression(
     stripped = value.strip()
     spans = _iter_dollar_spans(stripped)
     if len(spans) == 1:
-        start, end, closed, inner = spans[0]
-        if start == 0 and end == len(stripped) and closed:
-            if not (inner_stripped := inner.strip()):
+        span = spans[0]
+        if span.start == 0 and span.end == len(stripped) and span.is_closed:
+            inner_stripped = span.inner_expr.strip()
+            if not inner_stripped:
                 raise ValueError(f"Empty CEL expression in '{value}'.")
             if not require_cel_root or _span_has_cel_root(inner_stripped):
                 return inner_stripped
             return None
 
-    relevant = [
-        closed
-        for _, _, closed, inner in spans
-        if not require_cel_root or _span_has_cel_root(inner)
+    relevant_spans = [
+        span
+        for span in spans
+        if not require_cel_root or _span_has_cel_root(span.inner_expr)
     ]
-    if not relevant:
+    if not relevant_spans:
         return None
-    if not all(relevant):
+    if not all(span.is_closed for span in relevant_spans):
         raise ValueError(f"Unclosed '${{...}}' expression in '{value}'.")
     raise ValueError(
         f"Mid-string interpolation is not supported in '{value}'. Wrap the "
@@ -172,66 +191,77 @@ def validate_and_analyze_cel(
     key_table: dict[str, str] = {}
 
     def _intern_or_mask(match: re.Match[str]) -> str:
-        if (lit := match.group(1)) is None:
+        string_literal = match.group(1)
+        if string_literal is None:
             return "''"
         token = f"__op_key_{len(key_table)}__"
-        key_table[token] = ast.literal_eval(lit)
+        key_table[token] = ast.literal_eval(string_literal)
         return f".{token}"
 
-    indexed = re.sub(
+    tokenized_expr = re.sub(
         r"\s*\.\s*", ".", _BRACKET_OR_STR_RE.sub(_intern_or_mask, normalized)
     )
-    params, run_fields, outputs, guarded = set(), set(), set(), set()
+    referenced_params: set[str] = set()
+    run_fields: set[str] = set()
+    output_actions: set[str] = set()
+    guarded_actions: set[str] = set()
 
-    items: list[tuple[list[str], bool]] = [
-        (arg_match.group(1).split("."), True)
-        for raw_arg in _HAS_CALL_RE.findall(indexed)
-        if (arg_match := _HAS_ARG_RE.match(raw_arg))
-    ]
+    reference_chains: list[tuple[list[str], bool]] = []
+    for raw_arg in _HAS_CALL_RE.findall(tokenized_expr):
+        arg_match = _HAS_ARG_RE.match(raw_arg)
+        if arg_match:
+            reference_chains.append((arg_match.group(1).split("."), True))
+
     # Replace `has(...)` calls and strip `<func>(` prefixes so `_CHAIN_RE`
     # inspects function arguments without matching function names.
-    cleaned = re.sub(
-        r"\.?[a-zA-Z_]\w*\s*\(", "(", _HAS_CALL_RE.sub("true", indexed)
+    cleaned_expr = re.sub(
+        r"\.?[a-zA-Z_]\w*\s*\(",
+        "(",
+        _HAS_CALL_RE.sub("true", tokenized_expr),
     )
-    for chain_match in _CHAIN_RE.finditer(cleaned):
-        items.append((chain_match.group(1).split("."), False))
+    for chain_match in _CHAIN_RE.finditer(cleaned_expr):
+        reference_chains.append((chain_match.group(1).split("."), False))
 
-    for raw_parts, in_has in items:
-        parts = [key_table.get(p, p) for p in raw_parts]
-        root = parts[0]
+    for raw_segments, is_guarded_by_has in reference_chains:
+        segments = [key_table.get(part, part) for part in raw_segments]
+        root = segments[0]
         if root not in ALLOWED_PIPELINE_ROOTS:
             continue
-        if all(parts) and len(parts) >= 2:
+        if all(segments) and len(segments) >= 2:
             if root == "parameters":
-                params.add(parts[1])
+                referenced_params.add(segments[1])
                 continue
             if (
                 root == "run"
-                and len(parts) == 2
-                and parts[1] in ALLOWED_RUN_FIELDS
+                and len(segments) == 2
+                and segments[1] in ALLOWED_RUN_FIELDS
             ):
-                run_fields.add(parts[1])
+                run_fields.add(segments[1])
                 continue
             if root == "outputs" and (
-                (in_has and len(parts) == 2)
+                (is_guarded_by_has and len(segments) == 2)
                 or (
-                    len(parts) >= 3 and parts[2] in ALLOWED_ACTION_OUTPUT_FIELDS
+                    len(segments) >= 3
+                    and segments[2] in ALLOWED_ACTION_OUTPUT_FIELDS
                 )
             ):
-                outputs.add(parts[1])
-                if in_has:
-                    guarded.add(parts[1])
+                output_actions.add(segments[1])
+                if is_guarded_by_has:
+                    guarded_actions.add(segments[1])
                 continue
-        ref = ".".join(parts)
+        reference_path = ".".join(segments)
         raise ValueError(
-            f"Invalid 'has()' argument '{ref}' in '{normalized}'."
-            if in_has
-            else f"Invalid or unknown reference '{ref}' in CEL: '{normalized}'."
+            f"Invalid 'has()' argument '{reference_path}' in '{normalized}'."
+            if is_guarded_by_has
+            else (
+                f"Invalid or unknown reference '{reference_path}' "
+                f"in CEL: '{normalized}'."
+            )
         )
 
     return CelExpressionAnalysis(
-        parameters=frozenset(params),
+        parameters=frozenset(referenced_params),
         run_fields=frozenset(run_fields),
-        output_actions=frozenset(outputs),
-        guarded_output_actions=frozenset(guarded),
+        output_actions=frozenset(output_actions),
+        guarded_output_actions=frozenset(guarded_actions),
     )

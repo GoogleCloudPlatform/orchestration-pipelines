@@ -306,13 +306,13 @@ def _create_tasks(
         action_handler_registry.build_runtime_operator_kwargs
     )
     tasks = {}
-    runtime_pipeline_ctx = runtime_resolver.build_runtime_pipeline_context(
+    runtime_pipeline_context = runtime_resolver.build_runtime_pipeline_context(
         pipeline
     )
     referenced_outputs: set[str] = set()
-    for act in pipeline.actions:
+    for action in pipeline.actions:
         referenced_outputs.update(
-            runtime_resolver.referenced_output_actions(act)
+            runtime_resolver.referenced_output_actions(action)
         )
 
     for action in pipeline.actions:
@@ -327,7 +327,7 @@ def _create_tasks(
         _attach_runtime_metadata(
             task_obj,
             action,
-            runtime_pipeline_ctx,
+            runtime_pipeline_context,
             is_output_referenced=action.name in referenced_outputs,
         )
         tasks[action.name] = task_obj

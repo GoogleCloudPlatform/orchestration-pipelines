@@ -207,32 +207,40 @@ class PipelineValidator:
 
     @classmethod
     def validate_bound_path(
-        cls, root_msg: Message, canonical_path: str
+        cls, root_message: Message, canonical_path: str
     ) -> None:
         """Validates only the field modified at `canonical_path`."""
-        parent = root_msg
+        current_message = root_message
         segments = canonical_path.split(".")
-        for i, segment in enumerate(segments):
+        for index, segment in enumerate(segments):
             indexed = parse_indexed_segment(segment)
-            field = parent.DESCRIPTOR.fields_by_name[
-                indexed[0] if indexed else segment
-            ]
-            has_tail = i < len(segments) - 1
-            if indexed and has_tail:
-                parent = getattr(parent, field.name)[indexed[1][0]]
+            field_name = indexed[0] if indexed else segment
+            field = current_message.DESCRIPTOR.fields_by_name[field_name]
+            has_remaining_segments = index < len(segments) - 1
+            if indexed and has_remaining_segments:
+                current_message = getattr(current_message, field.name)[
+                    indexed[1][0]
+                ]
             elif (
-                has_tail
+                has_remaining_segments
                 and field.message_type is not None
                 and not cls.is_map_field(field)
                 and not cls.is_struct_field(field)
             ):
-                parent = getattr(parent, field.name)
+                current_message = getattr(current_message, field.name)
             else:
-                field_path = ".".join(segments[: i + 1])
-                cls._validate_field_constraints(parent, field, field_path)
-                if any(f is field for f, _ in parent.ListFields()):
+                field_path = ".".join(segments[: index + 1])
+                cls._validate_field_constraints(
+                    current_message, field, field_path
+                )
+                if any(
+                    set_field is field
+                    for set_field, _ in current_message.ListFields()
+                ):
                     cls._validate_field_value(
-                        field, getattr(parent, field.name), field_path
+                        field,
+                        getattr(current_message, field.name),
+                        field_path,
                     )
                 return
 
@@ -605,18 +613,20 @@ class PipelineValidator:
             ),
         ]
         bindings: dict[str, tuple[str, Message | None]] = {}
-        for desc, raw_map, prefix, owner in scopes:
-            for raw_path, raw_expr in raw_map.items():
-                field, rel_path = cls.resolve_binding_target(
-                    desc, raw_path, prefix
+        for descriptor, raw_bindings, prefix, action_message in scopes:
+            for raw_path, raw_expr in raw_bindings.items():
+                field, relative_path = cls.resolve_binding_target(
+                    descriptor, raw_path, prefix
                 )
-                full_path = f"{prefix}.{rel_path}" if prefix else rel_path
+                full_path = (
+                    f"{prefix}.{relative_path}" if prefix else relative_path
+                )
                 if not cls.is_field_parameterizable(field):
                     raise ValueError(
                         f"Error for field '{full_path}': field is not "
                         "parameterizable."
                     )
-                bindings[full_path] = (raw_expr, owner)
+                bindings[full_path] = (raw_expr, action_message)
         return bindings
 
     @classmethod
@@ -635,17 +645,20 @@ class PipelineValidator:
 
     @classmethod
     def resolve_binding_target(
-        cls, root_desc: Descriptor, raw_path: str, error_prefix: str = ""
+        cls,
+        root_descriptor: Descriptor,
+        raw_path: str,
+        error_prefix: str = "",
     ) -> tuple[FieldDescriptor, str]:
         """Resolves a dot-delimited binding path to its FieldDescriptor."""
         prefix = f"{error_prefix}." if error_prefix else ""
         segments = raw_path.split(".")
-        curr_desc = root_desc
-        canonical: list[str] = []
-        for idx, segment in enumerate(segments):
+        current_descriptor = root_descriptor
+        canonical_segments: list[str] = []
+        for segment_index, segment in enumerate(segments):
             indexed = parse_indexed_segment(segment)
-            name = indexed[0] if indexed else segment
-            field = cls.find_field(curr_desc, name)
+            field_name = indexed[0] if indexed else segment
+            field = cls.find_field(current_descriptor, field_name)
             if field is None or (
                 indexed
                 and (
@@ -660,36 +673,48 @@ class PipelineValidator:
                 )
             if indexed and (
                 field.type != FieldDescriptor.TYPE_MESSAGE
-                or idx == len(segments) - 1
+                or segment_index == len(segments) - 1
             ):
                 cls._raise_list_element_error(
-                    f"{prefix}{'.'.join([*canonical, field.name])}", field
+                    f"{prefix}{'.'.join([*canonical_segments, field.name])}",
+                    field,
                 )
 
-            canonical.append(
+            canonical_segments.append(
                 f"{field.name}[{indexed[1][0]}]" if indexed else field.name
             )
             if not indexed and (
                 cls.is_map_field(field) or cls.is_struct_field(field)
             ):
-                tail = segments[idx + 1 :]
-                if tail and (leaf_idx := parse_indexed_segment(tail[-1])):
-                    list_path = ".".join([*canonical, *tail[:-1], leaf_idx[0]])
-                    cls._raise_list_element_error(f"{prefix}{list_path}", field)
-                canonical.extend(tail)
-                return field, ".".join(canonical)
-            if idx < len(segments) - 1:
+                remaining_segments = segments[segment_index + 1 :]
+                if remaining_segments:
+                    indexed_leaf = parse_indexed_segment(remaining_segments[-1])
+                    if indexed_leaf:
+                        list_path = ".".join(
+                            [
+                                *canonical_segments,
+                                *remaining_segments[:-1],
+                                indexed_leaf[0],
+                            ]
+                        )
+                        cls._raise_list_element_error(
+                            f"{prefix}{list_path}", field
+                        )
+                canonical_segments.extend(remaining_segments)
+                return field, ".".join(canonical_segments)
+            if segment_index < len(segments) - 1:
                 if field.type != FieldDescriptor.TYPE_MESSAGE or (
                     cls.is_field_repeated(field) and not indexed
                 ):
                     raise ValueError(
-                        f"Error for field '{prefix}{'.'.join(canonical)}': "
+                        f"Error for field "
+                        f"'{prefix}{'.'.join(canonical_segments)}': "
                         "primitive and repeated fields must be parameterized "
                         "as a whole property."
                     )
-                curr_desc = field.message_type
+                current_descriptor = field.message_type
 
-        return field, ".".join(canonical)
+        return field, ".".join(canonical_segments)
 
     @staticmethod
     def _iter_actions(pipeline: Message):

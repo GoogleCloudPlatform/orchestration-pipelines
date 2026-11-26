@@ -1281,12 +1281,14 @@ def test_build_dag_kwargs_dynamic_notification_emails_and_type_check(
         import airflow.sdk as ctx_mod  # pyright: ignore
     except ImportError:
         import airflow.operators.python as ctx_mod  # pyright: ignore
-    with patch.object(ctx_mod, "get_current_context", return_value=ctx) as m_gc:
+    with patch.object(
+        ctx_mod, "get_current_context", return_value=ctx
+    ) as mock_get_context:
         fail_cb(None)  # type: ignore[arg-type]
-        assert m_gc.call_count == 1
+        assert mock_get_context.call_count == 1
         # Passing an explicit empty dict `{}` must NOT fall back to get_current_context().
         fail_cb({})  # type: ignore[arg-type]
-        assert m_gc.call_count == 1
+        assert mock_get_context.call_count == 1
     assert len(sent) == 3
 
     fail_cb(
@@ -1301,40 +1303,55 @@ def test_build_dag_kwargs_dynamic_notification_emails_and_type_check(
 def test_create_tasks_gates_output_harvesting_and_wires_kwargs_builder(
     mock_pipeline,
 ):
-    from orchestration_pipelines_lib.utils import runtime_resolver as rr
+    from orchestration_pipelines_lib.utils import runtime_resolver
 
     unreferenced_static = types.SimpleNamespace(name="static_leaf")
     referenced_static = types.SimpleNamespace(name="up_step")
-    dyn_act = types.SimpleNamespace(
+    dynamic_action = types.SimpleNamespace(
         name="eph",
         dependsOn=["up_step"],
         dynamicBindings={"runIf": "outputs.up_step.value > 0"},
     )
-    mock_pipeline.actions = [unreferenced_static, referenced_static, dyn_act]
+    mock_pipeline.actions = [
+        unreferenced_static,
+        referenced_static,
+        dynamic_action,
+    ]
 
     leaf_op = types.SimpleNamespace(task_id="static_leaf")
-    up_op = types.SimpleNamespace(task_id="up_step")
-    c_op = types.SimpleNamespace(
-        task_id="eph.c", _op_task_role=rr.TASK_ROLE_CREATE_CLUSTER
+    upstream_op = types.SimpleNamespace(task_id="up_step")
+    create_cluster_op = types.SimpleNamespace(
+        task_id="eph.c",
+        _op_task_role=runtime_resolver.TASK_ROLE_CREATE_CLUSTER,
     )
-    s_op = types.SimpleNamespace(
-        task_id="eph.s", _op_task_role=rr.TASK_ROLE_SUBMIT_JOB
+    submit_job_op = types.SimpleNamespace(
+        task_id="eph.s",
+        _op_task_role=runtime_resolver.TASK_ROLE_SUBMIT_JOB,
     )
-    d_op = types.SimpleNamespace(
-        task_id="eph.d", _op_task_role=rr.TASK_ROLE_DELETE_CLUSTER
+    delete_cluster_op = types.SimpleNamespace(
+        task_id="eph.d",
+        _op_task_role=runtime_resolver.TASK_ROLE_DELETE_CLUSTER,
     )
     group_obj = types.SimpleNamespace(
-        children={"c": c_op, "s": s_op, "d": d_op}
+        children={
+            "c": create_cluster_op,
+            "s": submit_job_op,
+            "d": delete_cluster_op,
+        }
     )
     ops_by_name = {
         "static_leaf": leaf_op,
-        "up_step": up_op,
+        "up_step": upstream_op,
         "eph": group_obj,
     }
 
     _create_tasks(
         types.SimpleNamespace(),  # type: ignore[arg-type]
-        {type(unreferenced_static): lambda act, _p, dag=None: ops_by_name[act.name]},
+        {
+            type(unreferenced_static): (
+                lambda action, _pipeline, dag=None: ops_by_name[action.name]
+            )
+        },
         mock_pipeline,
     )
 
@@ -1345,16 +1362,31 @@ def test_create_tasks_gates_output_harvesting_and_wires_kwargs_builder(
         False,
     )
     # Referenced static upstream gets _op_action_model and _op_is_output_task=True.
-    assert up_op._op_action_model is referenced_static
-    assert getattr(up_op, "_op_pipeline_model", None) is None
-    assert (up_op._op_is_entry_task, up_op._op_is_output_task) == (True, True)
+    assert upstream_op._op_action_model is referenced_static
+    assert getattr(upstream_op, "_op_pipeline_model", None) is None
+    assert (upstream_op._op_is_entry_task, upstream_op._op_is_output_task) == (
+        True,
+        True,
+    )
     # Dynamic TaskGroup roles and explicit _op_kwargs_builder wiring.
-    assert (c_op._op_is_entry_task, c_op._op_is_output_task) == (True, False)
-    assert (s_op._op_is_entry_task, s_op._op_is_output_task) == (False, False)
-    assert (d_op._op_is_entry_task, d_op._op_is_output_task) == (False, False)
-    assert isinstance(c_op._op_pipeline_model, rr.RuntimePipelineContext)
-    assert callable(c_op._op_kwargs_builder)
-    assert not hasattr(c_op._op_pipeline_model, "actions")
+    assert (
+        create_cluster_op._op_is_entry_task,
+        create_cluster_op._op_is_output_task,
+    ) == (True, False)
+    assert (
+        submit_job_op._op_is_entry_task,
+        submit_job_op._op_is_output_task,
+    ) == (False, False)
+    assert (
+        delete_cluster_op._op_is_entry_task,
+        delete_cluster_op._op_is_output_task,
+    ) == (False, False)
+    assert isinstance(
+        create_cluster_op._op_pipeline_model,
+        runtime_resolver.RuntimePipelineContext,
+    )
+    assert callable(create_cluster_op._op_kwargs_builder)
+    assert not hasattr(create_cluster_op._op_pipeline_model, "actions")
     # Non-entry TaskGroup tasks stay static when runIf is the only dynamicBinding.
-    assert getattr(s_op, "_op_pipeline_model", None) is None
-    assert getattr(d_op, "_op_pipeline_model", None) is None
+    assert getattr(submit_job_op, "_op_pipeline_model", None) is None
+    assert getattr(delete_cluster_op, "_op_pipeline_model", None) is None

@@ -542,26 +542,26 @@ class ConverterV1ToInternal:
         # dynamically bound profile path before reading.
         if action_proto is not None and hasattr(action_proto, "engine"):
             engine_type = action_proto.engine.WhichOneof("engine")
-            rp_parent = None
+            profile_holder = None
             if engine_type == "dataproc_serverless":
-                rp_parent = action_proto.engine.dataproc_serverless
+                profile_holder = action_proto.engine.dataproc_serverless
             elif (
                 engine_type == "dataproc_on_gce"
                 and action_proto.engine.dataproc_on_gce.WhichOneof("config")
                 == "ephemeral_cluster"
             ):
-                rp_parent = (
+                profile_holder = (
                     action_proto.engine.dataproc_on_gce.ephemeral_cluster
                 )
-            if rp_parent is not None:
+            if profile_holder is not None:
                 if reuse_parsed_resource_profile:
-                    rp_parent.ClearField("resource_profile")
+                    profile_holder.ClearField("resource_profile")
                 elif resolved_bound_paths & _RESOURCE_PROFILE_PATH_KEYS:
-                    rp = rp_parent.resource_profile
-                    cfg_type = rp.WhichOneof("config")
-                    if cfg_type in ("path", "external_config_path"):
+                    resource_profile = profile_holder.resource_profile
+                    profile_source_field = resource_profile.WhichOneof("config")
+                    if profile_source_field in ("path", "external_config_path"):
                         self._validate_runtime_resource_profile_path(
-                            getattr(rp, cfg_type)
+                            getattr(resource_profile, profile_source_field)
                         )
 
         runtime_converter = ConverterV1ToInternal(
@@ -610,18 +610,26 @@ class ConverterV1ToInternal:
             v1_pipeline_model.actions
         )
         internal_actions_list = []
-        for raw_act in v1_pipeline_model.actions:
-            act = self.convert_action(
-                raw_act, v1_pipeline_model.defaults, labels
+        for action_proto in v1_pipeline_model.actions:
+            internal_action = self.convert_action(
+                action_proto, v1_pipeline_model.defaults, labels
             )
             # When pipeline-level `defaults` have dynamic CEL bindings, retain a
             # serialized proto snapshot on every action so `runtime_resolver`
             # can re-validate and reconvert the action with resolved defaults.
-            if has_default_bindings and not hasattr(act, "_v1_action_bytes"):
-                act._v1_action_bytes = raw_act.SerializeToString()
-            if isinstance(act, internal_actions.BqOperationActionModel):
-                act.fetchOutputValue = act.name in value_referenced
-            internal_actions_list.append(act)
+            if has_default_bindings and not hasattr(
+                internal_action, "_v1_action_bytes"
+            ):
+                internal_action._v1_action_bytes = (
+                    action_proto.SerializeToString()
+                )
+            if isinstance(
+                internal_action, internal_actions.BqOperationActionModel
+            ):
+                internal_action.fetchOutputValue = (
+                    internal_action.name in value_referenced
+                )
+            internal_actions_list.append(internal_action)
 
         internal_defaults = self.convert_defaults(v1_pipeline_model.defaults)
 

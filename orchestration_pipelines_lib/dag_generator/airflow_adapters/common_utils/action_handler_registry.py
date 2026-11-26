@@ -111,7 +111,7 @@ RUNTIME_KWARGS_HANDLERS: dict[type, RuntimeKwargsHandler] = {
 
 
 def build_runtime_operator_kwargs(
-    op: Any,
+    operator: Any,
     action: Any,
     defaults: Any,
     *,
@@ -123,15 +123,16 @@ def build_runtime_operator_kwargs(
     **_: Any,
 ) -> dict[str, Any]:
     """Dispatches `action` to its registered runtime operator kwargs builder."""
-    kw = runtime_kwargs.policy_kwargs(action, task_role)
-    if handler := RUNTIME_KWARGS_HANDLERS.get(type(action)):
-        ctx = runtime_kwargs.RuntimeKwargsContext(
-            op=op,
+    operator_kwargs = runtime_kwargs.policy_kwargs(action, task_role)
+    handler = RUNTIME_KWARGS_HANDLERS.get(type(action))
+    if handler is not None:
+        kwargs_context = runtime_kwargs.RuntimeKwargsContext(
+            operator=operator,
             base_action=base_action,
             task_role=task_role,
             action_paths=action_paths,
             is_resolved=is_resolved,
             run_id=run_id,
         )
-        kw.update(handler(action, defaults, ctx))
-    return kw
+        operator_kwargs.update(handler(action, defaults, kwargs_context))
+    return operator_kwargs

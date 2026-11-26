@@ -67,7 +67,7 @@ _NO_TIMEOUT_ROLES = frozenset(
 class RuntimeKwargsContext:
     """Context passed to per-action runtime kwargs builders."""
 
-    op: Any
+    operator: Any
     base_action: Any
     task_role: str
     action_paths: set[str]
@@ -77,7 +77,7 @@ class RuntimeKwargsContext:
 
 def _has_bound_prefix(paths: set[str], prefix: str) -> bool:
     return prefix in paths or any(
-        p.startswith((f"{prefix}.", f"{prefix}[")) for p in paths
+        path.startswith((f"{prefix}.", f"{prefix}[")) for path in paths
     )
 
 
@@ -87,10 +87,10 @@ def _align_map_order(
     """Aligns `resolved` key order with `base` so list projections stay aligned."""
     if not resolved:
         return {}
-    ordered = {k: resolved[k] for k in (base or ()) if k in resolved}
-    for k, v in resolved.items():
-        if k not in ordered:
-            ordered[k] = v
+    ordered = {key: resolved[key] for key in (base or ()) if key in resolved}
+    for key, val in resolved.items():
+        if key not in ordered:
+            ordered[key] = val
     return ordered
 
 
@@ -98,32 +98,33 @@ def build_local_dataform_cmd(
     labels: Mapping[str, Any] | None, params: Mapping[str, Any] | None
 ) -> str:
     """Builds the shell command executed by local Dataform Kubernetes pods."""
-    cmd = (
+    command = (
         "gcloud storage cp --recursive $GCS_BUCKET_PATH/* . && "
         "dataform run --timeout=60s"
     )
     if labels:
         labels_str = ",".join(
-            shlex.quote(f"{k}={v}") for k, v in labels.items()
+            shlex.quote(f"{key}={val}") for key, val in labels.items()
         )
-        cmd += f" --job-labels={labels_str}"
+        command += f" --job-labels={labels_str}"
     if params:
         params_str = ",".join(
-            shlex.quote(f"{k}={v}") for k, v in params.items()
+            shlex.quote(f"{key}={val}") for key, val in params.items()
         )
-        cmd += f" --vars={params_str}"
-    return cmd
+        command += f" --vars={params_str}"
+    return command
 
 
-def _parse_local_dataform_vars(cmd: str) -> dict[str, str]:
+def _parse_local_dataform_vars(command: str) -> dict[str, str]:
     """Extracts `--vars=k=v,...` tokens from a shell-quoted Dataform command."""
-    for token in shlex.split(cmd):
+    for token in shlex.split(command):
         if token.startswith("--vars="):
-            return dict(
-                item.partition("=")[::2]
-                for item in token.removeprefix("--vars=").split(",")
-                if "=" in item
-            )
+            parsed_vars: dict[str, str] = {}
+            for entry in token.removeprefix("--vars=").split(","):
+                if "=" in entry:
+                    key, _, value = entry.partition("=")
+                    parsed_vars[key] = value
+            return parsed_vars
     return {}
 
 
@@ -158,12 +159,12 @@ def build_dbt_op_kwargs(
         op_kwargs["output_gcs_uri"] = output_gcs_uri
 
     if action.knowledge_catalog:
-        kc = action.knowledge_catalog
-        if not kc.entry_group:
+        catalog_config = action.knowledge_catalog
+        if not catalog_config.entry_group:
             raise ValueError(
                 "Knowledge Catalog ingestion requires 'entry_group'."
             )
-        raw_storage_uri = kc.storage_uri
+        raw_storage_uri = catalog_config.storage_uri
         if not raw_storage_uri:
             if output_gcs_uri:
                 raw_storage_uri = (
@@ -189,18 +190,22 @@ def build_dbt_op_kwargs(
         storage_uri = f"gs://{remainder}/"
 
         cloud_default = getattr(defaults, "cloudDefault", None)
-        project_id = kc.project_id or getattr(cloud_default, "project", "")
-        location = kc.location or getattr(cloud_default, "region", "")
+        project_id = catalog_config.project_id or getattr(
+            cloud_default, "project", ""
+        )
+        location = catalog_config.location or getattr(
+            cloud_default, "region", ""
+        )
 
         op_kwargs["knowledge_catalog"] = {
             "project_id": project_id,
             "location": location,
-            "entry_group": kc.entry_group,
+            "entry_group": catalog_config.entry_group,
             "storage_uri": storage_uri,
-            "aspects_only": kc.aspects_only,
-            "skip_bigquery_link": kc.skip_bigquery_link,
-            "include_entry_links": kc.include_entry_links,
-            "async_mode": kc.async_mode,
+            "aspects_only": catalog_config.aspects_only,
+            "skip_bigquery_link": catalog_config.skip_bigquery_link,
+            "include_entry_links": catalog_config.include_entry_links,
+            "async_mode": catalog_config.async_mode,
         }
     return op_kwargs
 
@@ -430,14 +435,14 @@ def build_dataproc_job_payload(
 
 def build_vertex_model_dict(action: AIActionModel) -> dict[str, Any]:
     """Builds the `model` dict for Vertex AI `UploadModelOperator`."""
-    cfg: Any = action.config
+    ai_config: Any = action.config
     model: dict[str, Any] = {
-        "display_name": cfg.model_name,
-        "artifact_uri": cfg.model_artifact_uri,
-        "container_spec": {"image_uri": cfg.serving_container_image_uri},
+        "display_name": ai_config.model_name,
+        "artifact_uri": ai_config.model_artifact_uri,
+        "container_spec": {"image_uri": ai_config.serving_container_image_uri},
     }
-    if cfg.description:
-        model["description"] = cfg.description
+    if ai_config.description:
+        model["description"] = ai_config.description
     if action.labels:
         model["labels"] = dict(action.labels)
     return model
@@ -445,8 +450,8 @@ def build_vertex_model_dict(action: AIActionModel) -> dict[str, Any]:
 
 def build_vertex_custom_job_dict(action: AIActionModel) -> dict[str, Any]:
     """Builds the `custom_job` dict for Vertex AI `CreateCustomJobOperator`."""
-    cfg: Any = action.config
-    custom_job = dict(cfg.custom_job or {})
+    ai_config: Any = action.config
+    custom_job = dict(ai_config.custom_job or {})
     if action.labels:
         custom_job["labels"] = {
             **(custom_job.get("labels") or {}),
@@ -471,20 +476,20 @@ def policy_kwargs(action: Any, task_role: str) -> dict[str, Any]:
 def python_kwargs(
     action: PythonScriptActionModel | PythonVirtualenvActionModel,
     _defaults: Any,
-    _ctx: RuntimeKwargsContext,
+    _context: RuntimeKwargsContext,
 ) -> dict[str, Any]:
     """Builds runtime kwargs for Python script and virtualenv operators."""
     return {"op_kwargs": dict(action.config.opKwargs or {})}
 
 
 def dbt_kwargs(
-    action: DBTActionModel, defaults: Any, ctx: RuntimeKwargsContext
+    action: DBTActionModel, defaults: Any, context: RuntimeKwargsContext
 ) -> dict[str, Any]:
     """Builds runtime kwargs for dbt PythonOperator tasks."""
-    cur_op_kwargs = getattr(ctx.op, "op_kwargs", None)
+    current_op_kwargs = getattr(context.operator, "op_kwargs", None)
     output_gcs_uri = (
-        cur_op_kwargs.get("output_gcs_uri")
-        if isinstance(cur_op_kwargs, Mapping)
+        current_op_kwargs.get("output_gcs_uri")
+        if isinstance(current_op_kwargs, Mapping)
         else None
     )
     return {
@@ -495,67 +500,87 @@ def dbt_kwargs(
 
 
 def dataform_kwargs(
-    action: DataformActionModel, defaults: Any, ctx: RuntimeKwargsContext
+    action: DataformActionModel, defaults: Any, context: RuntimeKwargsContext
 ) -> dict[str, Any]:
     """Builds runtime kwargs for local and service Dataform operators."""
     if action.executionMode == "service":
-        cfg = action.dataformServiceConfig
+        service_config = action.dataformServiceConfig
         return {
-            "project_id": cfg.project_id or defaults.cloudDefault.project,  # type: ignore[union-attr]
-            "region": cfg.region or defaults.cloudDefault.region,  # type: ignore[union-attr]
-            "repository_id": cfg.repository_id,  # type: ignore[union-attr]
-            "workflow_invocation": cfg.workflow_invocation,  # type: ignore[union-attr]
+            "project_id": (
+                service_config.project_id or defaults.cloudDefault.project  # type: ignore[union-attr]
+            ),
+            "region": (
+                service_config.region or defaults.cloudDefault.region  # type: ignore[union-attr]
+            ),
+            "repository_id": service_config.repository_id,  # type: ignore[union-attr]
+            "workflow_invocation": service_config.workflow_invocation,  # type: ignore[union-attr]
         }
 
-    labels_bound = _has_bound_prefix(ctx.action_paths, "labels")
-    params_bound = _has_bound_prefix(ctx.action_paths, "params")
-    if ctx.is_resolved and (labels_bound or params_bound):
-        cur_labels = getattr(ctx.op, "labels", None) or {}
-        eff_labels = (
+    labels_bound = _has_bound_prefix(context.action_paths, "labels")
+    params_bound = _has_bound_prefix(context.action_paths, "params")
+    if context.is_resolved and (labels_bound or params_bound):
+        rendered_labels = getattr(context.operator, "labels", None) or {}
+        effective_labels = (
             merge_rendered(
-                cur_labels, ctx.base_action.labels or {}, action.labels or {}
+                rendered_labels,
+                context.base_action.labels or {},
+                action.labels or {},
             )
             if labels_bound
-            else cur_labels
+            else rendered_labels
         )
-        cur_args = getattr(ctx.op, "arguments", None) or ()
-        cur_vars = (
-            _parse_local_dataform_vars(cur_args[0])
-            if cur_args and isinstance(cur_args[0], str)
+        current_arguments = getattr(context.operator, "arguments", None) or ()
+        rendered_vars = (
+            _parse_local_dataform_vars(current_arguments[0])
+            if current_arguments and isinstance(current_arguments[0], str)
             else {}
         )
-        eff_params = (
+        effective_params = (
             merge_rendered(
-                cur_vars, ctx.base_action.params or {}, action.params or {}
+                rendered_vars,
+                context.base_action.params or {},
+                action.params or {},
             )
             if params_bound
-            else cur_vars
+            else rendered_vars
         )
     else:
-        eff_labels = dict(action.labels or {})
-        eff_params = dict(action.params or {})
+        effective_labels = dict(action.labels or {})
+        effective_params = dict(action.params or {})
     return {
-        "arguments": [build_local_dataform_cmd(eff_labels, eff_params)],
-        "labels": dict(eff_labels),
+        "arguments": [
+            build_local_dataform_cmd(effective_labels, effective_params)
+        ],
+        "labels": dict(effective_labels),
     }
 
 
 def bq_operation_kwargs(
-    action: BqOperationActionModel, defaults: Any, ctx: RuntimeKwargsContext
+    action: BqOperationActionModel,
+    defaults: Any,
+    context: RuntimeKwargsContext,
 ) -> dict[str, Any]:
     """Builds runtime kwargs for BigQueryInsertJobOperator."""
-    cur_cfg = getattr(ctx.op, "configuration", None) or {}
-    cur_query_cfg = (
-        cur_cfg.get("query") or {} if isinstance(cur_cfg, Mapping) else {}
+    current_config = getattr(context.operator, "configuration", None) or {}
+    current_query_config = (
+        current_config.get("query") or {}
+        if isinstance(current_config, Mapping)
+        else {}
     )
-    query = str(cur_query_cfg.get("query") or action.query or "")
+    query = str(current_query_config.get("query") or action.query or "")
     params: Mapping[str, Any] | None = action.params
-    if ctx.is_resolved:
-        cur_qp = extract_bq_query_params(cur_query_cfg)
-        aligned = _align_map_order(ctx.base_action.params, action.params)
+    if context.is_resolved:
+        rendered_query_params = extract_bq_query_params(current_query_config)
+        aligned_params = _align_map_order(
+            context.base_action.params, action.params
+        )
         params = (
-            merge_rendered(cur_qp, ctx.base_action.params or {}, aligned)
-            if aligned
+            merge_rendered(
+                rendered_query_params,
+                context.base_action.params or {},
+                aligned_params,
+            )
+            if aligned_params
             else None
         )
 
@@ -569,130 +594,160 @@ def bq_operation_kwargs(
     }
 
 
+def _extract_current_pyspark_spec(
+    operator: Any, is_batch: bool
+) -> tuple[Mapping[str, Any], Sequence[Any]]:
+    workload_spec = getattr(operator, "batch" if is_batch else "job", None)
+    raw_pyspark_spec = (
+        workload_spec.get("pyspark_batch" if is_batch else "pyspark_job")
+        if isinstance(workload_spec, Mapping)
+        else None
+    )
+    pyspark_spec = (
+        raw_pyspark_spec if isinstance(raw_pyspark_spec, Mapping) else {}
+    )
+    raw_args = pyspark_spec.get("args")
+    current_args = raw_args if isinstance(raw_args, list) else ()
+    return pyspark_spec, current_args
+
+
+def _resolve_dataproc_runtime_action(
+    action: DataprocOperatorActionModel,
+    context: RuntimeKwargsContext,
+    current_args: Sequence[Any],
+) -> DataprocOperatorActionModel:
+    aligned_params = _align_map_order(context.base_action.params, action.params)
+    if action.type == "notebook":
+        try:
+            rendered_params = (
+                json.loads(current_args[3])
+                if len(current_args) > 3 and isinstance(current_args[3], str)
+                else {}
+            )
+        except json.JSONDecodeError as err:
+            task_name = getattr(context.operator, "task_id", None) or (
+                action.name
+            )
+            raise ValueError(
+                f"Failed to parse rendered notebook params JSON for task "
+                f"'{task_name}': {err}"
+            ) from err
+    else:
+        rendered_params = _parse_pyspark_args(current_args)
+
+    merged_params = (
+        merge_rendered(
+            rendered_params, context.base_action.params or {}, aligned_params
+        )
+        if aligned_params
+        else None
+    )
+    return dataclasses.replace(action, params=merged_params)
+
+
 def dataproc_kwargs(
     action: DataprocOperatorActionModel,
     defaults: Any,
-    ctx: RuntimeKwargsContext,
+    context: RuntimeKwargsContext,
 ) -> dict[str, Any]:
     """Builds runtime kwargs for Dataproc Serverless and GCE operators."""
     is_batch = action.engine.engineType == "dataproc-serverless"
-    if not is_batch and ctx.task_role in (
+    if not is_batch and context.task_role in (
         TASK_ROLE_CREATE_CLUSTER,
         TASK_ROLE_DELETE_CLUSTER,
     ):
-        kw: dict[str, Any] = {
+        cluster_kwargs: dict[str, Any] = {
             "project_id": action.config.project_id,
             "region": action.config.region,
             "cluster_name": action.config.cluster_name,
             "impersonation_chain": action.impersonationChain,
         }
-        if ctx.task_role == TASK_ROLE_CREATE_CLUSTER:
+        if context.task_role == TASK_ROLE_CREATE_CLUSTER:
             cluster_config = copy.deepcopy(action.config.cluster_config or {})
             if action.depsBucket:
                 cluster_config["config_bucket"] = action.depsBucket
-            kw["cluster_config"] = cluster_config
-            kw["labels"] = action.labels
-        return kw
+            cluster_kwargs["cluster_config"] = cluster_config
+            cluster_kwargs["labels"] = action.labels
+        return cluster_kwargs
 
-    container = getattr(ctx.op, "batch" if is_batch else "job", None)
-    sub = (
-        container.get("pyspark_batch" if is_batch else "pyspark_job")
-        if isinstance(container, Mapping)
-        else None
-    )
-    sub_map = sub if isinstance(sub, Mapping) else {}
-    cur_args = (
-        sub_map.get("args") if isinstance(sub_map.get("args"), list) else ()
-    )
-    nb_kw = (
-        {
-            "wrapper_uri": str(sub_map.get("main_python_file_uri") or ""),
-            "bucket_name": (
-                cur_args[1]
-                if len(cur_args) > 1 and isinstance(cur_args[1], str)
-                else ""
-            ),
-        }
-        if action.type == "notebook"
-        else {}
-    )
-
-    eff_action = action
-    if ctx.is_resolved and action.type in ("notebook", "pyspark"):
-        aligned = _align_map_order(ctx.base_action.params, action.params)
-        if action.type == "notebook":
-            try:
-                cur_params = (
-                    json.loads(cur_args[3])
-                    if len(cur_args) > 3 and isinstance(cur_args[3], str)
-                    else {}
-                )
-            except json.JSONDecodeError as err:
-                task_name = getattr(ctx.op, "task_id", None) or action.name
-                raise ValueError(
-                    f"Failed to parse rendered notebook params JSON for task "
-                    f"'{task_name}': {err}"
-                ) from err
-        else:
-            cur_params = _parse_pyspark_args(cur_args)
-        merged_params = (
-            merge_rendered(cur_params, ctx.base_action.params or {}, aligned)
-            if aligned
-            else None
+    notebook_options: dict[str, Any] = {}
+    effective_action = action
+    if action.type in ("notebook", "pyspark"):
+        pyspark_spec, current_args = _extract_current_pyspark_spec(
+            context.operator, is_batch
         )
-        eff_action = dataclasses.replace(action, params=merged_params)
+        if action.type == "notebook":
+            notebook_options = {
+                "wrapper_uri": str(
+                    pyspark_spec.get("main_python_file_uri") or ""
+                ),
+                "bucket_name": (
+                    current_args[1]
+                    if len(current_args) > 1
+                    and isinstance(current_args[1], str)
+                    else ""
+                ),
+            }
+        if context.is_resolved:
+            effective_action = _resolve_dataproc_runtime_action(
+                action, context, current_args
+            )
 
-    run_id = ctx.run_id if ctx.is_resolved else None
+    run_id = context.run_id if context.is_resolved else None
     if is_batch:
         batch_dict, extra_kwargs = build_dataproc_batch_payload(
-            eff_action, run_id=run_id, **nb_kw
+            effective_action, run_id=run_id, **notebook_options
         )
         return {
-            "region": eff_action.region,
+            "region": effective_action.region,
             "project_id": defaults.cloudDefault.project,
             "batch": batch_dict,
-            "impersonation_chain": eff_action.impersonationChain,
+            "impersonation_chain": effective_action.impersonationChain,
             **extra_kwargs,
         }
-    is_ephemeral = eff_action.engine.clusterMode == "ephemeral"
+    is_ephemeral = effective_action.engine.clusterMode == "ephemeral"
     job_dict, extra_kwargs = build_dataproc_job_payload(
-        eff_action, run_id=run_id, **nb_kw
+        effective_action, run_id=run_id, **notebook_options
     )
     return {
         "job": job_dict,
         "region": (
-            eff_action.config.region if is_ephemeral else eff_action.region
+            effective_action.config.region
+            if is_ephemeral
+            else effective_action.region
         ),
         "project_id": (
-            eff_action.config.project_id
+            effective_action.config.project_id
             if is_ephemeral
             else defaults.cloudDefault.project
         ),
-        "impersonation_chain": eff_action.impersonationChain,
+        "impersonation_chain": effective_action.impersonationChain,
         **extra_kwargs,
     }
 
 
 def bq_dts_kwargs(
-    action: DataIngestionActionModel, defaults: Any, ctx: RuntimeKwargsContext
+    action: DataIngestionActionModel,
+    defaults: Any,
+    context: RuntimeKwargsContext,
 ) -> dict[str, Any]:
     """Builds runtime kwargs for BigQuery DTS start and sensor tasks."""
-    spec = action.config
-    kw: dict[str, Any] = {
-        "transfer_config_id": spec.transferConfigId,
-        "project_id": spec.projectId or defaults.cloudDefault.project,
-        "location": spec.location or defaults.cloudDefault.region,
-        "impersonation_chain": spec.impersonationChain,
+    dts_config = action.config
+    dts_kwargs: dict[str, Any] = {
+        "transfer_config_id": dts_config.transferConfigId,
+        "project_id": dts_config.projectId or defaults.cloudDefault.project,
+        "location": dts_config.location or defaults.cloudDefault.region,
+        "impersonation_chain": dts_config.impersonationChain,
     }
-    if ctx.task_role != TASK_ROLE_DTS_SENSOR:
-        kw.update(resolve_bq_dts_time_kwargs(spec))
-    return kw
+    if context.task_role != TASK_ROLE_DTS_SENSOR:
+        dts_kwargs.update(resolve_bq_dts_time_kwargs(dts_config))
+    return dts_kwargs
 
 
 def trigger_pipeline_kwargs(
     action: OrchestrationPipelineActionModel,
     _defaults: Any,
-    _ctx: RuntimeKwargsContext,
+    _context: RuntimeKwargsContext,
 ) -> dict[str, Any]:
     """Builds runtime kwargs for TriggerDagRunOperator tasks."""
     return {
@@ -702,43 +757,45 @@ def trigger_pipeline_kwargs(
 
 
 def ai_kwargs(
-    action: AIActionModel, _defaults: Any, _ctx: RuntimeKwargsContext
+    action: AIActionModel, _defaults: Any, _context: RuntimeKwargsContext
 ) -> dict[str, Any]:
     """Builds runtime kwargs for Vertex AI Agent Platform operators."""
-    cfg: Any = action.config
+    ai_config: Any = action.config
     if action.ai_action_type == "model_upload":
         return {
-            "project_id": cfg.project_id,
-            "region": cfg.location,
+            "project_id": ai_config.project_id,
+            "region": ai_config.location,
             "model": build_vertex_model_dict(action),
         }
     if action.ai_action_type == "batch_inference":
         return {
-            "project_id": cfg.project_id,
-            "region": cfg.location,
-            "job_display_name": cfg.job_display_name,
-            "model_name": cfg.model_name,
-            "instances_format": cfg.instances_format or "jsonl",
-            "predictions_format": cfg.predictions_format or "jsonl",
-            "bigquery_source": cfg.bigquery_source,
-            "gcs_source": cfg.gcs_source,
-            "bigquery_destination_prefix": cfg.bigquery_destination_prefix,
-            "gcs_destination_prefix": cfg.gcs_destination_prefix,
+            "project_id": ai_config.project_id,
+            "region": ai_config.location,
+            "job_display_name": ai_config.job_display_name,
+            "model_name": ai_config.model_name,
+            "instances_format": ai_config.instances_format or "jsonl",
+            "predictions_format": ai_config.predictions_format or "jsonl",
+            "bigquery_source": ai_config.bigquery_source,
+            "gcs_source": ai_config.gcs_source,
+            "bigquery_destination_prefix": (
+                ai_config.bigquery_destination_prefix
+            ),
+            "gcs_destination_prefix": ai_config.gcs_destination_prefix,
             "labels": action.labels,
-            "impersonation_chain": cfg.impersonation_chain,
+            "impersonation_chain": ai_config.impersonation_chain,
         }
     if action.ai_action_type == "create_and_run_custom_job":
         return {
-            "project_id": cfg.project_id,
-            "region": cfg.location,
+            "project_id": ai_config.project_id,
+            "region": ai_config.location,
             "custom_job": build_vertex_custom_job_dict(action),
-            "impersonation_chain": cfg.impersonation_chain,
+            "impersonation_chain": ai_config.impersonation_chain,
         }
     return {}
 
 
 def airflow_task_kwargs(
-    action: AirflowActionModel, _defaults: Any, _ctx: RuntimeKwargsContext
+    action: AirflowActionModel, _defaults: Any, _context: RuntimeKwargsContext
 ) -> dict[str, Any]:
     """Builds runtime kwargs for generic Airflow operator tasks."""
     return filter_airflow_task_params(action.params)

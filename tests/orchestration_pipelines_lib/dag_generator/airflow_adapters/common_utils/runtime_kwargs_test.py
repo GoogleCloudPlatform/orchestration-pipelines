@@ -633,15 +633,15 @@ def test_runtime_kwargs_helpers_edge_cases():
         "dt": "2026-10-22",
     }
     unknown_ai = types.SimpleNamespace(ai_action_type="unknown", config=None)
-    ctx = runtime_kwargs.RuntimeKwargsContext(
-        op=None,
+    kwargs_context = runtime_kwargs.RuntimeKwargsContext(
+        operator=None,
         base_action=unknown_ai,
         task_role="main",
         action_paths=set(),
         is_resolved=True,
         run_id="r1",
     )
-    assert runtime_kwargs.ai_kwargs(unknown_ai, None, ctx) == {}  # type: ignore[arg-type]
+    assert runtime_kwargs.ai_kwargs(unknown_ai, None, kwargs_context) == {}  # type: ignore[arg-type]
 
     # interpolate_bq_query_params no-op, falsy/non-mapping values, non-mutation, and DDL
     assert runtime_resolver.interpolate_bq_query_params(None) is None

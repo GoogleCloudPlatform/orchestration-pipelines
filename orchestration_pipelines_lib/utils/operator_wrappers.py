@@ -143,8 +143,9 @@ class RetryMixin:
     def pre_execute(self, context: Any) -> None:
         """Runs pre_execute and updates retry_delay on completion or failure."""
         try:
-            if callable(super_pre := getattr(super(), "pre_execute", None)):
-                super_pre(context)
+            super_pre_execute = getattr(super(), "pre_execute", None)
+            if callable(super_pre_execute):
+                super_pre_execute(context)
         finally:
             self._sync_retry_delay(context)
 
@@ -177,8 +178,8 @@ class MetricsMixin:
 
     def pre_execute(self, context: Any) -> None:
         """Reports FAILED metrics if pre_execute raises a non-signal error."""
-        super_pre = getattr(super(), "pre_execute", None)
-        if not callable(super_pre):
+        super_pre_execute = getattr(super(), "pre_execute", None)
+        if not callable(super_pre_execute):
             return
         with _action_observability_context(
             self,
@@ -188,7 +189,7 @@ class MetricsMixin:
             self._op_get_pipeline_metadata,
             report_success=False,
         ):
-            super_pre(context)
+            super_pre_execute(context)
 
     def _run_with_metrics(self, context: Any, runner: Callable[[], Any]) -> Any:
         if getattr(self, "_op_in_metrics", False):
@@ -208,9 +209,9 @@ class MetricsMixin:
 
     def execute(self, context: Any, **kwargs: Any) -> Any:
         """Executes operator within the action observability context."""
-        super_exec = super().execute  # type: ignore[misc]
+        super_execute = super().execute  # type: ignore[misc]
         return self._run_with_metrics(
-            context, lambda: super_exec(context, **kwargs)
+            context, lambda: super_execute(context, **kwargs)
         )
 
     def resume_execution(
@@ -220,9 +221,10 @@ class MetricsMixin:
         context: Any,
     ) -> Any:
         """Resumes a deferred operator within the action observability context."""
-        super_resume = super().resume_execution  # type: ignore[misc]
+        super_resume_execution = super().resume_execution  # type: ignore[misc]
         return self._run_with_metrics(
-            context, lambda: super_resume(next_method, next_kwargs, context)
+            context,
+            lambda: super_resume_execution(next_method, next_kwargs, context),
         )
 
 

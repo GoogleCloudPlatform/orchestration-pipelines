@@ -350,17 +350,15 @@ _RUN_IF_BINDING_KEYS = frozenset({"run_if", "runIf"})
 
 def get_run_if_expr(action_model: Any) -> str | None:
     """Returns the CEL `run_if` expression from `action_model` or its bindings."""
-    if (
-        isinstance(run_if := getattr(action_model, "runIf", None), str)
-        and run_if
-    ):
-        return run_if
-    if isinstance(
-        bindings := getattr(action_model, "dynamicBindings", None), Mapping
-    ):
+    direct_run_if = getattr(action_model, "runIf", None)
+    if isinstance(direct_run_if, str) and direct_run_if:
+        return direct_run_if
+    dynamic_bindings = getattr(action_model, "dynamicBindings", None)
+    if isinstance(dynamic_bindings, Mapping):
         for key in ("run_if", "runIf"):
-            if isinstance(expr := bindings.get(key), str) and expr:
-                return expr
+            bound_expr = dynamic_bindings.get(key)
+            if isinstance(bound_expr, str) and bound_expr:
+                return bound_expr
     return None
 
 
@@ -368,24 +366,27 @@ def referenced_output_actions(
     action_model: Any, *, include_run_if: bool = True
 ) -> set[str]:
     """Returns upstream action names referenced via `outputs.*` in CEL."""
-    exprs: list[str] = []
-    if include_run_if and (run_if := get_run_if_expr(action_model)):
-        exprs.append(run_if)
-    if isinstance(
-        bindings := getattr(action_model, "dynamicBindings", None), Mapping
-    ):
-        exprs.extend(
-            e
-            for k, e in bindings.items()
-            if k not in _RUN_IF_BINDING_KEYS and isinstance(e, str) and e
+    cel_expressions: list[str] = []
+    if include_run_if:
+        run_if_expr = get_run_if_expr(action_model)
+        if run_if_expr:
+            cel_expressions.append(run_if_expr)
+    dynamic_bindings = getattr(action_model, "dynamicBindings", None)
+    if isinstance(dynamic_bindings, Mapping):
+        cel_expressions.extend(
+            cel_expr
+            for binding_key, cel_expr in dynamic_bindings.items()
+            if binding_key not in _RUN_IF_BINDING_KEYS
+            and isinstance(cel_expr, str)
+            and cel_expr
         )
 
     referenced: set[str] = set()
-    for expr in exprs:
+    for cel_expr in cel_expressions:
         try:
             referenced.update(
                 cel_utils.validate_and_analyze_cel(
-                    expr, warn=False
+                    cel_expr, warn=False
                 ).output_actions
             )
         except ValueError:
@@ -413,14 +414,18 @@ def build_cel_eval_context(
         getattr(dag_run, "run_after", None),
         getattr(dag_run, "start_date", None),
     )
-    raw_dt = next(
-        (dt for dt in date_candidates if isinstance(dt, datetime.datetime)),
+    trigger_dt = next(
+        (
+            candidate
+            for candidate in date_candidates
+            if isinstance(candidate, datetime.datetime)
+        ),
         datetime.datetime.now(datetime.UTC),
     )
-    utc_dt = (
-        raw_dt.replace(tzinfo=datetime.UTC)
-        if raw_dt.tzinfo is None
-        else raw_dt.astimezone(datetime.UTC)
+    trigger_dt_utc = (
+        trigger_dt.replace(tzinfo=datetime.UTC)
+        if trigger_dt.tzinfo is None
+        else trigger_dt.astimezone(datetime.UTC)
     )
 
     run_id = (
@@ -429,38 +434,38 @@ def build_cel_eval_context(
         or "unknown_run"
     )
     outputs_by_action: dict[str, Any] = {}
-    ti = context.get("ti") or context.get("task_instance")
+    task_instance = context.get("ti") or context.get("task_instance")
     depends_on = getattr(action_model, "dependsOn", None)
-    if callable(getattr(ti, "xcom_pull", None)) and isinstance(
+    if callable(getattr(task_instance, "xcom_pull", None)) and isinstance(
         depends_on, (list, tuple, set)
     ):
-        needed = set(depends_on) & referenced_output_actions(
+        referenced_dependencies = set(depends_on) & referenced_output_actions(
             action_model,
             include_run_if=getattr(operator, "_op_is_entry_task", True),
         )
-        for dep_name in needed:
+        for upstream_name in referenced_dependencies:
             unpacked = harvester.unpack_output_envelope(
-                ti.xcom_pull(
-                    task_ids=_resolve_output_task_id(dag, dep_name),
+                task_instance.xcom_pull(
+                    task_ids=_resolve_output_task_id(dag, upstream_name),
                     key="return_value",
                 )
             )
             if unpacked is not None:
-                outputs_by_action[dep_name] = unpacked
+                outputs_by_action[upstream_name] = unpacked
 
     return {
         "parameters": resolved_params,
         "run": {
             "id": str(run_id),
-            "trigger_time": utc_dt.isoformat().replace("+00:00", "Z"),
-            "trigger_date": utc_dt.strftime("%Y-%m-%d"),
+            "trigger_time": trigger_dt_utc.isoformat().replace("+00:00", "Z"),
+            "trigger_date": trigger_dt_utc.strftime("%Y-%m-%d"),
         },
         "outputs": outputs_by_action,
     }
 
 
-def _same_value(a: Any, b: Any) -> bool:
-    return type(a) is type(b) and a == b
+def _same_value(first: Any, second: Any) -> bool:
+    return type(first) is type(second) and first == second
 
 
 def merge_rendered(current: Any, base: Any, resolved: Any) -> Any:
@@ -473,14 +478,16 @@ def merge_rendered(current: Any, base: Any, resolved: Any) -> Any:
         and isinstance(resolved, Mapping)
     ):
         merged: dict[Any, Any] = {}
-        for k, cur_v in current.items():
-            if k not in base:
-                merged[k] = copy.deepcopy(cur_v)
-            elif k in resolved:
-                merged[k] = merge_rendered(cur_v, base[k], resolved[k])
-        for k, res_v in resolved.items():
-            if k not in merged:
-                merged[k] = copy.deepcopy(res_v)
+        for key, current_val in current.items():
+            if key not in base:
+                merged[key] = copy.deepcopy(current_val)
+            elif key in resolved:
+                merged[key] = merge_rendered(
+                    current_val, base[key], resolved[key]
+                )
+        for key, resolved_val in resolved.items():
+            if key not in merged:
+                merged[key] = copy.deepcopy(resolved_val)
         return merged
     if (
         isinstance(current, list)
@@ -489,57 +496,63 @@ def merge_rendered(current: Any, base: Any, resolved: Any) -> Any:
         and len(current) == len(base) == len(resolved)
     ):
         return [
-            merge_rendered(c, b, r) for c, b, r in zip(current, base, resolved)
+            merge_rendered(cur_item, base_item, res_item)
+            for cur_item, base_item, res_item in zip(current, base, resolved)
         ]
     return copy.deepcopy(resolved)
 
 
 def sync_operator_kwargs(
-    op: Any,
+    operator: Any,
     base_kwargs: Mapping[str, Any],
     resolved_kwargs: Mapping[str, Any],
 ) -> None:
-    """Updates `op` with changed fields while preserving Jinja-rendered leaves."""
-    for attr, resolved_val in resolved_kwargs.items():
-        base_val = base_kwargs.get(attr)
+    """Updates `operator` with changed fields while preserving rendered leaves."""
+    for attr_name, resolved_val in resolved_kwargs.items():
+        base_val = base_kwargs.get(attr_name)
         if not _same_value(base_val, resolved_val):
+            current_val = getattr(operator, attr_name, None)
             setattr(
-                op,
-                attr,
-                merge_rendered(getattr(op, attr, None), base_val, resolved_val),
+                operator,
+                attr_name,
+                merge_rendered(current_val, base_val, resolved_val),
             )
 
 
 def _resolve_onto_proto(
-    msg: Any, bindings: list[tuple[str, str]], activation: Mapping[str, Any]
+    proto_message: Any,
+    bindings: list[tuple[str, str]],
+    activation: Mapping[str, Any],
 ) -> list[tuple[str, Any]]:
-    """Evaluates `bindings` onto `msg` and validates only the modified fields."""
-    if msg is None or not bindings:
+    """Evaluates `bindings` onto `proto_message` and validates modified fields."""
+    if proto_message is None or not bindings:
         return []
     resolved: list[tuple[str, Any]] = []
-    for raw_path, expr in bindings:
+    for raw_path, cel_expr in bindings:
         canonical_path = PipelineValidator.resolve_binding_target(
-            msg.DESCRIPTOR, raw_path
+            proto_message.DESCRIPTOR, raw_path
         )[1]
-        val = cel_evaluator.evaluate_with_activation(expr, activation)
-        dict_utils.set_proto_path(msg, canonical_path, val)
-        resolved.append((canonical_path, val))
+        resolved_value = cel_evaluator.evaluate_with_activation(
+            cel_expr, activation
+        )
+        dict_utils.set_proto_path(proto_message, canonical_path, resolved_value)
+        resolved.append((canonical_path, resolved_value))
     for canonical_path, _ in resolved:
-        PipelineValidator.validate_bound_path(msg, canonical_path)
+        PipelineValidator.validate_bound_path(proto_message, canonical_path)
     return resolved
 
 
 def _str_bindings(source: Any, prefix: str = "") -> list[tuple[str, str]]:
-    raw = getattr(source, "dynamicBindings", None)
-    if not isinstance(raw, Mapping):
+    raw_bindings = getattr(source, "dynamicBindings", None)
+    if not isinstance(raw_bindings, Mapping):
         return []
     return [
-        (key, expr)
-        for key, expr in raw.items()
+        (key, cel_expr)
+        for key, cel_expr in raw_bindings.items()
         if isinstance(key, str)
         and key not in _RUN_IF_BINDING_KEYS
         and key.startswith(prefix)
-        and isinstance(expr, str)
+        and isinstance(cel_expr, str)
     ]
 
 
@@ -606,6 +619,67 @@ def _build_runtime_file_manager(operator: Any) -> file_manager.FileManager:
     return file_manager.FileManager(data_root=data_root)
 
 
+def _deserialize_defaults_proto(
+    pipeline_model: Any,
+) -> v1_pipeline_protos.Defaults:
+    defaults_proto_bytes = getattr(
+        pipeline_model, "v1_defaults_bytes", None
+    ) or getattr(pipeline_model, "_v1_defaults_bytes", None)
+    if isinstance(defaults_proto_bytes, bytes):
+        return v1_pipeline_protos.Defaults.FromString(defaults_proto_bytes)
+    cloud_defaults = pipeline_model.defaults.cloudDefault
+    return v1_pipeline_protos.Defaults(
+        project_id=cloud_defaults.project, location=cloud_defaults.region
+    )
+
+
+def _sync_resolved_kwargs_to_operator(
+    operator: Any,
+    *,
+    base_action: Any,
+    resolved_action: Any,
+    base_defaults: Any,
+    resolved_defaults: Any,
+    task_role: str,
+    action_paths: set[str],
+    default_paths: set[str],
+    run_id: str,
+) -> None:
+    kwargs_builder = (
+        getattr(operator, "_op_kwargs_builder", None) or _default_kwargs_builder
+    )
+    if not callable(kwargs_builder):
+        logger.warning(
+            "No operator kwargs builder registered for task '%s'; "
+            "resolved dynamic bindings were not applied to operator attributes.",
+            getattr(operator, "task_id", getattr(base_action, "name", "")),
+        )
+        return
+
+    shared_context = {
+        "task_role": task_role,
+        "action_paths": action_paths,
+        "all_paths": default_paths | action_paths,
+        "run_id": run_id,
+        "base_action": base_action,
+    }
+    base_kwargs = kwargs_builder(
+        operator,
+        base_action,
+        base_defaults,
+        is_resolved=False,
+        **shared_context,
+    )
+    resolved_kwargs = kwargs_builder(
+        operator,
+        resolved_action,
+        resolved_defaults,
+        is_resolved=True,
+        **shared_context,
+    )
+    sync_operator_kwargs(operator, base_kwargs, resolved_kwargs)
+
+
 def apply_dynamic_bindings(
     operator: Any,
     eval_ctx: Mapping[str, Any],
@@ -625,40 +699,36 @@ def apply_dynamic_bindings(
     if not defaults_bindings and not action_bindings:
         return
 
-    raw_bytes = getattr(base_action, "_v1_action_bytes", None)
-    if not isinstance(raw_bytes, bytes) or pipeline_model is None:
+    action_proto_bytes = getattr(base_action, "_v1_action_bytes", None)
+    if not isinstance(action_proto_bytes, bytes) or pipeline_model is None:
         return
 
     if getattr(operator, "_op_base_action_model", None) is None:
         operator._op_base_action_model = base_action
 
-    def_bytes = getattr(pipeline_model, "v1_defaults_bytes", None) or getattr(
-        pipeline_model, "_v1_defaults_bytes", None
-    )
     base_defaults = pipeline_model.defaults
-    cloud_defaults = base_defaults.cloudDefault
-    v1_defaults = (
-        v1_pipeline_protos.Defaults.FromString(def_bytes)
-        if isinstance(def_bytes, bytes)
-        else v1_pipeline_protos.Defaults(
-            project_id=cloud_defaults.project, location=cloud_defaults.region
-        )
-    )
-
+    v1_defaults = _deserialize_defaults_proto(pipeline_model)
     if activation is None:
         activation = cel_evaluator.build_cel_activation(eval_ctx)
-    default_vals = _resolve_onto_proto(
-        v1_defaults,
-        [(p.removeprefix("defaults."), e) for p, e in defaults_bindings],
-        activation,
-    )
-    default_paths = {f"defaults.{path}" for path, _ in default_vals}
 
-    v1_action = v1_pipeline_protos.Action.FromString(raw_bytes)
-    oneof_name = v1_action.WhichOneof("action")
-    v1_inner = getattr(v1_action, oneof_name) if oneof_name else None
-    resolved_values = _resolve_onto_proto(v1_inner, action_bindings, activation)
-    action_paths = {path for path, _ in resolved_values}
+    stripped_default_bindings = [
+        (binding_path.removeprefix("defaults."), cel_expr)
+        for binding_path, cel_expr in defaults_bindings
+    ]
+    resolved_default_entries = _resolve_onto_proto(
+        v1_defaults, stripped_default_bindings, activation
+    )
+    default_paths = {f"defaults.{path}" for path, _ in resolved_default_entries}
+
+    v1_action = v1_pipeline_protos.Action.FromString(action_proto_bytes)
+    action_oneof = v1_action.WhichOneof("action")
+    action_body_proto = (
+        getattr(v1_action, action_oneof) if action_oneof else None
+    )
+    resolved_action_entries = _resolve_onto_proto(
+        action_body_proto, action_bindings, activation
+    )
+    action_paths = {path for path, _ in resolved_action_entries}
 
     converter = v1_model_converter.ConverterV1ToInternal(
         _build_runtime_file_manager(operator)
@@ -676,39 +746,24 @@ def apply_dynamic_bindings(
         bound_paths=action_paths,
     )
 
-    kwargs_builder = (
-        getattr(operator, "_op_kwargs_builder", None) or _default_kwargs_builder
+    _sync_resolved_kwargs_to_operator(
+        operator,
+        base_action=base_action,
+        resolved_action=resolved_action,
+        base_defaults=base_defaults,
+        resolved_defaults=resolved_defaults,
+        task_role=task_role,
+        action_paths=action_paths,
+        default_paths=default_paths,
+        run_id=str(eval_ctx["run"]["id"]),
     )
-    if callable(kwargs_builder):
-        common = {
-            "task_role": task_role,
-            "action_paths": action_paths,
-            "all_paths": default_paths | action_paths,
-            "run_id": str(eval_ctx["run"]["id"]),
-            "base_action": base_action,
-        }
-        base_kw = kwargs_builder(
-            operator, base_action, base_defaults, is_resolved=False, **common
-        )
-        resolved_kw = kwargs_builder(
-            operator,
-            resolved_action,
-            resolved_defaults,
-            is_resolved=True,
-            **common,
-        )
-        sync_operator_kwargs(operator, base_kw, resolved_kw)
-    else:
-        logger.warning(
-            "No operator kwargs builder registered for task '%s'; "
-            "resolved dynamic bindings were not applied to operator attributes.",
-            getattr(operator, "task_id", getattr(base_action, "name", "")),
-        )
 
     if isinstance(
         resolved_action, (PythonScriptActionModel, PythonVirtualenvActionModel)
-    ) and isinstance(op_kw := getattr(operator, "op_kwargs", None), Mapping):
-        resolved_action.config.opKwargs = dict(op_kw)
+    ):
+        operator_kwargs = getattr(operator, "op_kwargs", None)
+        if isinstance(operator_kwargs, Mapping):
+            resolved_action.config.opKwargs = dict(operator_kwargs)
 
     operator.__dict__.pop("hook", None)
     operator._op_action_model = resolved_action
@@ -718,26 +773,27 @@ def apply_dynamic_bindings(
 def _is_deferred_resume(context: Any) -> bool:
     if not isinstance(context, Mapping):
         return False
-    ti = context.get("ti") or context.get("task_instance")
-    if ti is None:
+    task_instance = context.get("ti") or context.get("task_instance")
+    if task_instance is None:
         return False
-    ti_ctx = getattr(ti, "_ti_context_from_server", None)
+    server_ti_context = getattr(task_instance, "_ti_context_from_server", None)
     return any(
         isinstance(method, str) and bool(method)
         for method in (
-            getattr(ti, "next_method", None),
-            getattr(ti_ctx, "next_method", None),
+            getattr(task_instance, "next_method", None),
+            getattr(server_ti_context, "next_method", None),
         )
     )
 
 
 def _push_failure_output(operator: Any, context: Any) -> None:
-    ti = (
+    task_instance = (
         context.get("ti") or context.get("task_instance")
         if isinstance(context, Mapping)
         else None
     )
-    if not callable(xcom_push := getattr(ti, "xcom_push", None)):
+    xcom_push = getattr(task_instance, "xcom_push", None)
+    if not callable(xcom_push):
         return
     try:
         xcom_push(
@@ -873,31 +929,32 @@ class RuntimeResolutionMixin:
         action_model = getattr(self, "_op_action_model", None)
         pipeline_model = getattr(self, "_op_pipeline_model", None)
         if action_model is not None or pipeline_model is not None:
-            run_if = (
+            run_if_expr = (
                 get_run_if_expr(action_model)
                 if getattr(self, "_op_is_entry_task", True)
                 and not _is_deferred_resume(context)
                 else None
             )
-            has_run_if = isinstance(run_if, str) and bool(run_if)
+            has_run_if = isinstance(run_if_expr, str) and bool(run_if_expr)
             has_bindings = has_applicable_bindings(pipeline_model, action_model)
             if has_run_if or has_bindings:
                 eval_ctx = build_cel_eval_context(self, context)
                 activation = cel_evaluator.build_cel_activation(eval_ctx)
                 if has_run_if:
-                    cond = cel_evaluator.evaluate_with_activation(
-                        run_if, activation
+                    should_run = cel_evaluator.evaluate_with_activation(
+                        run_if_expr, activation
                     )
-                    if not isinstance(cond, bool):
+                    if not isinstance(should_run, bool):
                         raise TypeError(
                             f"Action '{getattr(action_model, 'name', '')}' "
                             f"run_if must evaluate to bool, "
-                            f"got {type(cond).__name__}."
+                            f"got {type(should_run).__name__}."
                         )
-                    if not cond:
+                    if not should_run:
                         raise AirflowSkipException(
                             f"Action '{getattr(action_model, 'name', '')}' "
-                            f"skipped: run_if ({run_if!r}) evaluated to False."
+                            f"skipped: run_if ({run_if_expr!r}) "
+                            "evaluated to False."
                         )
                 if has_bindings:
                     apply_dynamic_bindings(
@@ -924,8 +981,9 @@ class RuntimeResolutionMixin:
                 self.configuration = updated
                 self.__dict__.pop("sql", None)
 
-        if callable(super_pre := getattr(super(), "pre_execute", None)):
-            super_pre(context)
+        super_pre_execute = getattr(super(), "pre_execute", None)
+        if callable(super_pre_execute):
+            super_pre_execute(context)
 
     def _run_and_harvest(self, context: Any, runner: Callable[[], Any]) -> Any:
         if getattr(self, "_op_in_harvest", False):
@@ -952,9 +1010,9 @@ class RuntimeResolutionMixin:
 
     def execute(self, context: Any, **kwargs: Any) -> Any:
         """Executes operator and wraps output in `{value, metadata}`."""
-        super_exec = super().execute  # type: ignore[misc]
+        super_execute = super().execute  # type: ignore[misc]
         return self._run_and_harvest(
-            context, lambda: super_exec(context, **kwargs)
+            context, lambda: super_execute(context, **kwargs)
         )
 
     def resume_execution(
@@ -973,8 +1031,8 @@ class RuntimeResolutionMixin:
             apply_dynamic_bindings(self, eval_ctx)
         if action_model is not None or pipeline_model is not None:
             harvester.inject_dataproc_output_uri(self, context)
-        super_resume = super().resume_execution  # type: ignore[misc]
+        super_resume_execution = super().resume_execution  # type: ignore[misc]
         return self._run_and_harvest(
             context,
-            lambda: super_resume(next_method, next_kwargs, context),
+            lambda: super_resume_execution(next_method, next_kwargs, context),
         )

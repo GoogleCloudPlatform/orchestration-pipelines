@@ -97,9 +97,9 @@ def wrap_task_creation_error(
 
 
 def _resolve_live_python_task(
-    kwargs: Mapping[str, Any], fallback_op: Any
+    kwargs: Mapping[str, Any], fallback_task: Any
 ) -> Any:
-    """Returns the cloned task executing `runtime_wrapper`, or `fallback_op`."""
+    """Returns the cloned task executing `runtime_wrapper`, or `fallback_task`."""
     # Airflow's prepare_for_execution() clones `op` into `ti.task` before
     # pre_execute() updates `_op_action_model`; prefer get_current_context() so
     # user `opKwargs` keys named `ti` or `task` cannot shadow the live task.
@@ -110,17 +110,17 @@ def _resolve_live_python_task(
             from airflow.operators.python import (  # pyright: ignore
                 get_current_context,
             )
-        ctx_op = get_current_context().get("task")
+        context_task = get_current_context().get("task")
     except Exception:  # pylint: disable=broad-exception-caught
-        ctx_op = None
-    for cand in (
-        ctx_op,
+        context_task = None
+    for candidate_task in (
+        context_task,
         getattr(kwargs.get("ti"), "task", None),
         kwargs.get("task"),
     ):
-        if hasattr(cand, "_op_action_model"):
-            return cand
-    return fallback_op
+        if hasattr(candidate_task, "_op_action_model"):
+            return candidate_task
+    return fallback_task
 
 
 def create_python_script_task(
@@ -1371,40 +1371,47 @@ def _placeholder_for_annotation(annotation: Any) -> Any:
     if annotation is inspect.Parameter.empty or annotation is None:
         return ""
     if isinstance(annotation, str):
-        arms = [
+        union_arms = [
             arm
             for arm in _split_top_level(annotation, "|")
             if arm.lower() not in ("", "none", "nonetype")
         ]
-        if not arms:
+        if not union_arms:
             return ""
-        expr = arms[0]
+        expr = union_arms[0]
         head = expr.split("[", 1)[0].strip().rsplit(".", 1)[-1].lower()
         if head in ("optional", "union", "annotated") and expr.endswith("]"):
             inner = expr[expr.index("[") + 1 : -1]
-            sub_arms = [
-                a
-                for a in _split_top_level(inner, ",")
+            inner_arms = [
+                arg
+                for arg in _split_top_level(inner, ",")
                 if head == "annotated"
-                or a.lower() not in ("", "none", "nonetype")
+                or arg.lower() not in ("", "none", "nonetype")
             ]
-            return _placeholder_for_annotation(sub_arms[0] if sub_arms else "")
-        res = _head_placeholder(head)
-        return "" if res is None else res
+            return _placeholder_for_annotation(
+                inner_arms[0] if inner_arms else ""
+            )
+        placeholder = _head_placeholder(head)
+        return "" if placeholder is None else placeholder
 
     origin = get_origin(annotation)
     if origin is Annotated:
         args = get_args(annotation)
         return _placeholder_for_annotation(args[0]) if args else ""
     if origin in (Union, types.UnionType):
-        non_none = [a for a in get_args(annotation) if a is not type(None)]
-        return _placeholder_for_annotation(non_none[0]) if non_none else ""
+        non_none_args = [
+            arg for arg in get_args(annotation) if arg is not type(None)
+        ]
+        return (
+            _placeholder_for_annotation(non_none_args[0])
+            if non_none_args
+            else ""
+        )
 
     target = origin or annotation
-    if (
-        res := _head_placeholder(getattr(target, "__name__", "").lower())
-    ) is not None:
-        return res
+    placeholder = _head_placeholder(getattr(target, "__name__", "").lower())
+    if placeholder is not None:
+        return placeholder
     if isinstance(target, type):
         if issubclass(target, Callable):
             return lambda *args, **kwargs: None

@@ -210,13 +210,10 @@ def unpack_output_envelope(raw_xcom: Any) -> TaskOutputEnvelope | None:
     match raw_xcom:
         case None:
             return None
-        case Mapping() if (
-            offload_uri := raw_xcom.get(OFFLOAD_URI_KEY)
-        ) is not None:
+        case Mapping() if raw_xcom.get(OFFLOAD_URI_KEY) is not None:
+            offload_uri = str(raw_xcom[OFFLOAD_URI_KEY])
             try:
-                return json.loads(
-                    _gcs_blob(str(offload_uri)).download_as_bytes()
-                )
+                return json.loads(_gcs_blob(offload_uri).download_as_bytes())
             except gcp_exceptions.NotFound as err:
                 logger.warning(
                     "Could not read offloaded XCom at '%s': %s",
@@ -224,10 +221,10 @@ def unpack_output_envelope(raw_xcom: Any) -> TaskOutputEnvelope | None:
                     err,
                 )
                 return None
-        case {"value": val, "metadata": Mapping() as meta} if (
+        case {"value": output_value, "metadata": Mapping() as metadata} if (
             len(raw_xcom) == 2
         ):
-            return {"value": val, "metadata": dict(meta)}
+            return {"value": output_value, "metadata": dict(metadata)}
         case _:
             return {"value": normalize_json_value(raw_xcom), "metadata": {}}
 
@@ -252,10 +249,12 @@ def inject_dataproc_output_uri(
     if not bucket:
         return
 
-    if isinstance(batch := getattr(operator, "batch", None), dict):
-        container, sub_key = batch, "runtime_config"
-    elif isinstance(job := getattr(operator, "job", None), dict):
-        container, sub_key = job, "pyspark_job"
+    batch_payload = getattr(operator, "batch", None)
+    job_payload = getattr(operator, "job", None)
+    if isinstance(batch_payload, dict):
+        payload_dict, config_key = batch_payload, "runtime_config"
+    elif isinstance(job_payload, dict):
+        payload_dict, config_key = job_payload, "pyspark_job"
     else:
         return
 
@@ -268,18 +267,22 @@ def inject_dataproc_output_uri(
         "spark.driverEnv.PIPELINE_OUTPUT_URI": output_uri,
         "spark.yarn.appMasterEnv.PIPELINE_OUTPUT_URI": output_uri,
     }
-    sub_config = container.get(sub_key) or {}
-    container[sub_key] = {
-        **sub_config,
-        "properties": {**(sub_config.get("properties") or {}), **spark_props},
+    existing_config = payload_dict.get(config_key) or {}
+    payload_dict[config_key] = {
+        **existing_config,
+        "properties": {
+            **(existing_config.get("properties") or {}),
+            **spark_props,
+        },
     }
 
 
 def _resolve_gcp_hook(
     operator: Any, module_path: str, class_name: str, **extra_kwargs: Any
 ) -> Any:
-    if (hook := getattr(operator, "hook", None)) is not None:
-        return hook
+    existing_hook = getattr(operator, "hook", None)
+    if existing_hook is not None:
+        return existing_hook
     conn_id = getattr(operator, "gcp_conn_id", None) or getattr(
         operator, "gcp_cloud_conn_id", None
     )
@@ -394,28 +397,33 @@ def _extract_dataproc_output(
 def _extract_dataform_metadata(
     operator: Any, context: Mapping[str, Any], raw_result: Any
 ) -> DataformMetadata:
-    proj = getattr(operator, "project_id", None)
+    project_id = getattr(operator, "project_id", None)
     region = getattr(operator, "region", None)
-    repo_id = getattr(operator, "repository_id", None)
+    repository_id = getattr(operator, "repository_id", None)
     raw_name = _get_field(raw_result, "name")
-    inv_name = raw_name if isinstance(raw_name, str) and raw_name else None
-    ti = context.get("ti") or context.get("task_instance")
-    if not inv_name and callable(xcom_pull := getattr(ti, "xcom_pull", None)):
-        conf = xcom_pull(
-            task_ids=getattr(operator, "task_id", None),
-            key="dataform_workflow_invocation_config",
-        )
-        if (inv_id := _get_field(conf, "workflow_invocation_id")) and all(
-            (proj, region, repo_id)
-        ):
-            inv_name = (
-                f"projects/{proj}/locations/{region}/repositories/"
-                f"{repo_id}/workflowInvocations/{inv_id}"
+    invocation_name = (
+        raw_name if isinstance(raw_name, str) and raw_name else None
+    )
+    if not invocation_name:
+        task_instance = context.get("ti") or context.get("task_instance")
+        xcom_pull = getattr(task_instance, "xcom_pull", None)
+        if callable(xcom_pull):
+            invocation_config = xcom_pull(
+                task_ids=getattr(operator, "task_id", None),
+                key="dataform_workflow_invocation_config",
             )
+            invocation_id = _get_field(
+                invocation_config, "workflow_invocation_id"
+            )
+            if invocation_id and all((project_id, region, repository_id)):
+                invocation_name = (
+                    f"projects/{project_id}/locations/{region}/repositories/"
+                    f"{repository_id}/workflowInvocations/{invocation_id}"
+                )
 
     failed_actions: list[str] = []
     successful_actions: list[str] = []
-    if inv_name and repo_id:
+    if invocation_name and repository_id:
         try:
             from google.cloud.dataform_v1beta1.types import (
                 WorkflowInvocationAction,
@@ -428,30 +436,30 @@ def _extract_dataform_metadata(
             )
             if hook is not None:
                 for item in hook.query_workflow_invocation_actions(
-                    project_id=proj,
+                    project_id=project_id,
                     region=region,
-                    repository_id=repo_id,
-                    workflow_invocation_id=inv_name.rsplit("/", 1)[-1],
+                    repository_id=repository_id,
+                    workflow_invocation_id=invocation_name.rsplit("/", 1)[-1],
                 ):
-                    name = _get_field(_get_field(item, "target"), "name")
+                    action_name = _get_field(_get_field(item, "target"), "name")
                     state = _get_field(item, "state")
                     state_name = (
                         WorkflowInvocationAction.State(state).name
                         if isinstance(state, int)
                         else getattr(state, "name", state)
                     )
-                    if name and state_name == "FAILED":
-                        failed_actions.append(str(name))
-                    elif name and state_name == "SUCCEEDED":
-                        successful_actions.append(str(name))
+                    if action_name and state_name == "FAILED":
+                        failed_actions.append(str(action_name))
+                    elif action_name and state_name == "SUCCEEDED":
+                        successful_actions.append(str(action_name))
         except Exception as err:  # pylint: disable=broad-exception-caught
             logger.warning(
                 "Could not query Dataform invocation actions for '%s': %s",
-                inv_name,
+                invocation_name,
                 err,
             )
     return {
-        "invocation_id": inv_name,
+        "invocation_id": invocation_name,
         "failed_actions": failed_actions,
         "successful_actions": successful_actions,
     }
@@ -480,16 +488,16 @@ def _extract_dbt_metadata(
     if not results_path.is_file():
         return metadata
 
-    ti_start = getattr(
+    task_start_time = getattr(
         context.get("ti") or context.get("task_instance"), "start_date", None
     )
     try:
         if (
-            isinstance(ti_start, datetime.datetime)
-            and results_path.stat().st_mtime < ti_start.timestamp() - 1.0
+            isinstance(task_start_time, datetime.datetime)
+            and results_path.stat().st_mtime < task_start_time.timestamp() - 1.0
         ):
             return metadata
-        doc = json.loads(results_path.read_text(encoding="utf-8"))
+        run_results = json.loads(results_path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as err:
         logger.warning(
             "Could not parse dbt run_results.json at '%s': %s",
@@ -498,9 +506,12 @@ def _extract_dbt_metadata(
         )
         return metadata
 
-    if inv_id := _get_field(_get_field(doc, "metadata"), "invocation_id"):
-        metadata["run_id"] = str(inv_id)
-    for entry in _get_field(doc, "results") or ():
+    invocation_id = _get_field(
+        _get_field(run_results, "metadata"), "invocation_id"
+    )
+    if invocation_id:
+        metadata["run_id"] = str(invocation_id)
+    for entry in _get_field(run_results, "results") or ():
         node_id = _get_field(entry, "unique_id")
         status = _get_field(entry, "status")
         if node_id and status == "success":
@@ -513,10 +524,12 @@ def _extract_dbt_metadata(
 def _extract_dts_metadata(
     operator: Any, raw_result: Any, failed: bool
 ) -> BigQueryDtsMetadata:
-    op_run_id = getattr(operator, "run_id", None)
+    operator_run_id = getattr(operator, "run_id", None)
     run_id = (
-        op_run_id
-        if isinstance(op_run_id, str) and op_run_id and "{{" not in op_run_id
+        operator_run_id
+        if isinstance(operator_run_id, str)
+        and operator_run_id
+        and "{{" not in operator_run_id
         else (
             str(
                 _get_field(raw_result, "name")
@@ -525,9 +538,9 @@ def _extract_dts_metadata(
             or None
         )
     )
-    run_obj = raw_result
+    transfer_run = raw_result
     transfer_config_id = getattr(operator, "transfer_config_id", None)
-    if run_obj is None and run_id and transfer_config_id:
+    if transfer_run is None and run_id and transfer_config_id:
         try:
             # Upstream apache-airflow-providers-google spells this 'BiqQuery...' (with a 'q').
             hook = _resolve_gcp_hook(
@@ -537,7 +550,7 @@ def _extract_dts_metadata(
                 location=getattr(operator, "location", None),
             )
             if hook is not None:
-                run_obj = hook.get_transfer_run(
+                transfer_run = hook.get_transfer_run(
                     run_id=run_id,
                     transfer_config_id=transfer_config_id,
                     project_id=getattr(operator, "project_id", None),
@@ -547,7 +560,7 @@ def _extract_dts_metadata(
                 "Could not fetch BigQuery DTS run '%s': %s", run_id, err
             )
 
-    raw_state = _get_field(run_obj, "state")
+    raw_state = _get_field(transfer_run, "state")
     if isinstance(raw_state, int):
         from google.cloud.bigquery_datatransfer_v1.types import TransferState
 
@@ -559,8 +572,8 @@ def _extract_dts_metadata(
     return {
         "run_id": run_id,
         "run_state": state_name or ("FAILED" if failed else "SUCCEEDED"),
-        "start_time": _get_field(run_obj, "start_time"),
-        "end_time": _get_field(run_obj, "end_time"),
+        "start_time": _get_field(transfer_run, "start_time"),
+        "end_time": _get_field(transfer_run, "end_time"),
     }
 
 
@@ -573,28 +586,35 @@ def extract_and_pack_output(
 ) -> dict[str, Any]:
     """Harvests engine `.value` and `.metadata` into a packed XCom envelope."""
     action_model = getattr(operator, "_op_action_model", None)
-    action_type = getattr(action_model, "type", "")
-    op_action_type = str(getattr(operator, "_op_action_type", ""))
+    model_action_type = getattr(action_model, "type", "")
+    metric_action_type = str(getattr(operator, "_op_action_type", ""))
     engine = str(getattr(operator, "_op_engine", ""))
 
     output_value: Any = None
     metadata: dict[str, Any] = {}
-    if action_type == "data_ingestion" or op_action_type == "DATA_INGESTION":
+    if (
+        model_action_type == "data_ingestion"
+        or metric_action_type == "DATA_INGESTION"
+    ):
         metadata = _extract_dts_metadata(operator, raw_result, failed)
-    elif action_type == "operation" or engine == "BIGQUERY":
+    elif model_action_type == "operation" or engine == "BIGQUERY":
         output_value, metadata = _extract_bigquery_output(
             operator,
             raw_result,
             bool(getattr(action_model, "fetchOutputValue", False)),
             failed,
         )
-    elif engine == "DATAPROC" or action_type in ("pyspark", "notebook", "sql"):
+    elif engine == "DATAPROC" or model_action_type in (
+        "pyspark",
+        "notebook",
+        "sql",
+    ):
         output_value, metadata = _extract_dataproc_output(
             operator, raw_result, failed
         )
-    elif action_type == "dataform_pipeline":
+    elif model_action_type == "dataform_pipeline":
         metadata = _extract_dataform_metadata(operator, context, raw_result)
-    elif action_type == "dbt_pipeline":
+    elif model_action_type == "dbt_pipeline":
         metadata = _extract_dbt_metadata(operator, context)
     else:
         output_value = None if failed else raw_result

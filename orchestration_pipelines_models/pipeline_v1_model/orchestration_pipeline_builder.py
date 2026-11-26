@@ -87,10 +87,11 @@ class OrchestrationPipelineBuilder:
         scopes: list[tuple[dict[str, Any], Descriptor, str]] = [
             (raw_def, OrchestrationPipeline.DESCRIPTOR, "")
         ]
-        if isinstance(actions := raw_def.get("actions"), list):
-            for idx, wrapper in enumerate(actions):
-                if isinstance(wrapper, dict):
-                    for action_key, action_dict in wrapper.items():
+        actions = raw_def.get("actions")
+        if isinstance(actions, list):
+            for action_index, action_wrapper in enumerate(actions):
+                if isinstance(action_wrapper, dict):
+                    for action_key, action_dict in action_wrapper.items():
                         field = PipelineValidator.find_field(
                             Action.DESCRIPTOR, action_key
                         )
@@ -99,14 +100,14 @@ class OrchestrationPipelineBuilder:
                                 (
                                     action_dict,
                                     field.message_type,
-                                    f"actions[{idx}].{field.name}",
+                                    f"actions[{action_index}].{field.name}",
                                 )
                             )
 
-        for target, descriptor, err_prefix in scopes:
+        for target, descriptor, error_prefix in scopes:
             bindings: dict[str, str] = {}
             cls._preprocess_dict(
-                target, descriptor, "", bindings, error_prefix=err_prefix
+                target, descriptor, "", bindings, error_prefix=error_prefix
             )
             if bindings:
                 target.setdefault("dynamic_bindings", {}).update(bindings)
@@ -136,21 +137,31 @@ class OrchestrationPipelineBuilder:
             ):
                 continue
 
-            name = field.name if field else key
-            path = f"{path_prefix}.{name}" if path_prefix else name
-            err_path = f"{error_prefix}.{path}" if error_prefix else path
-            if field and error_prefix and not path_prefix and name == "run_if":
-                if isinstance(value, str) and (
-                    expr := _extract_field_cel(
-                        value, err_path, require_cel_root=False
+            field_name = field.name if field else key
+            field_path = (
+                f"{path_prefix}.{field_name}" if path_prefix else field_name
+            )
+            error_path = (
+                f"{error_prefix}.{field_path}" if error_prefix else field_path
+            )
+            if (
+                field
+                and error_prefix
+                and not path_prefix
+                and field_name == "run_if"
+            ):
+                if isinstance(value, str):
+                    cel_expr = _extract_field_cel(
+                        value, error_path, require_cel_root=False
                     )
-                ):
-                    target[key] = expr
+                    if cel_expr:
+                        target[key] = cel_expr
                 continue
 
             if isinstance(value, str):
-                if (expr := _extract_field_cel(value, err_path)) is not None:
-                    bindings[path] = expr
+                cel_expr = _extract_field_cel(value, error_path)
+                if cel_expr is not None:
+                    bindings[field_path] = cel_expr
                     target[key] = _get_placeholder(field) if field else ""
                 continue
 
@@ -163,7 +174,7 @@ class OrchestrationPipelineBuilder:
                     cls._preprocess_dict(
                         value,
                         None,
-                        path,
+                        field_path,
                         bindings,
                         error_prefix=error_prefix,
                     )
@@ -174,43 +185,42 @@ class OrchestrationPipelineBuilder:
                     cls._preprocess_dict(
                         value,
                         field.message_type,
-                        path,
+                        field_path,
                         bindings,
                         error_prefix=error_prefix,
                     )
             elif isinstance(value, list):
-                is_msg_list = field is not None and (
+                is_message_list = field is not None and (
                     field.type == FieldDescriptor.TYPE_MESSAGE
                     and not PipelineValidator.is_map_field(field)
                     and field.message_type.full_name != "google.protobuf.Value"
                 )
-                child_desc = field.message_type if is_msg_list else None
-                elem_ph = (
+                element_descriptor = (
+                    field.message_type if is_message_list else None
+                )
+                element_placeholder = (
                     {}
-                    if is_msg_list
+                    if is_message_list
                     else (
                         _CPP_TYPE_PLACEHOLDERS.get(field.cpp_type, "")
                         if field
                         else ""
                     )
                 )
-                for idx, item in enumerate(value):
+                for item_index, item in enumerate(value):
+                    indexed_path = f"{field_path}[{item_index}]"
                     if isinstance(item, dict):
                         cls._preprocess_dict(
                             item,
-                            child_desc,
-                            f"{path}[{idx}]",
+                            element_descriptor,
+                            indexed_path,
                             bindings,
                             error_prefix=error_prefix,
                         )
-                    elif (
-                        isinstance(item, str)
-                        and (
-                            expr := _extract_field_cel(
-                                item, f"{err_path}[{idx}]"
-                            )
+                    elif isinstance(item, str):
+                        cel_expr = _extract_field_cel(
+                            item, f"{error_path}[{item_index}]"
                         )
-                        is not None
-                    ):
-                        bindings[f"{path}[{idx}]"] = expr
-                        value[idx] = elem_ph
+                        if cel_expr is not None:
+                            bindings[indexed_path] = cel_expr
+                            value[item_index] = element_placeholder
