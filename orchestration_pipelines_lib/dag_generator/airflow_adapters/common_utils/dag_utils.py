@@ -360,7 +360,7 @@ def _attach_runtime_metadata(
         needs_dynamic = bool(
             (is_entry and runtime_resolver.get_run_if_expr(action))
             or runtime_resolver.has_applicable_bindings(
-                runtime_pipeline_ctx, action, task_role
+                runtime_pipeline_ctx, action
             )
         )
         if needs_dynamic or is_output:

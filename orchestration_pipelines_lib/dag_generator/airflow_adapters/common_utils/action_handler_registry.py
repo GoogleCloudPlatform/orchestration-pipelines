@@ -123,7 +123,7 @@ def build_runtime_operator_kwargs(
     **_: Any,
 ) -> dict[str, Any]:
     """Dispatches `action` to its registered runtime operator kwargs builder."""
-    kw = runtime_kwargs.policy_kwargs(action, defaults, task_role)
+    kw = runtime_kwargs.policy_kwargs(action, task_role)
     if handler := RUNTIME_KWARGS_HANDLERS.get(type(action)):
         ctx = runtime_kwargs.RuntimeKwargsContext(
             op=op,

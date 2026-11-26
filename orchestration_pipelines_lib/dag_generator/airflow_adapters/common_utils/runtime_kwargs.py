@@ -50,7 +50,6 @@ from orchestration_pipelines_lib.utils.runtime_resolver import (
 )
 
 from . import dataproc_utils, gcs_utils
-from .retry_resolver import RetryResolver
 
 _NO_TIMEOUT_ROLES = frozenset(
     {
@@ -416,22 +415,17 @@ def build_vertex_custom_job_dict(action: AIActionModel) -> dict[str, Any]:
     return custom_job
 
 
-def policy_kwargs(action: Any, defaults: Any, task_role: str) -> dict[str, Any]:
-    """Builds execution timeout and retry kwargs for `action`."""
-    kw: dict[str, Any] = {}
-    if task_role not in _NO_TIMEOUT_ROLES:
-        kw["execution_timeout"] = (
+def policy_kwargs(action: Any, task_role: str) -> dict[str, Any]:
+    """Builds execution timeout kwargs for `action`."""
+    if task_role in _NO_TIMEOUT_ROLES:
+        return {}
+    return {
+        "execution_timeout": (
             duration_to_timedelta(action.executionTimeout)
             if action.executionTimeout
             else None
         )
-    if task_role != TASK_ROLE_DTS_SENSOR:
-        kw.update(
-            RetryResolver.resolve_policy_kwargs(action.retryPolicy)
-            if action.retryPolicy
-            else RetryResolver.resolve_default_args(defaults)
-        )
-    return kw
+    }
 
 
 def python_kwargs(

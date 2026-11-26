@@ -190,17 +190,19 @@ def test_python_and_virtualenv_runtime_binding_and_policies(
         defaults_yaml="""\
         projectId: "${parameters.proj}"
         location: "${parameters.def_loc}"
-        retryPolicy: {maxRetries: "${parameters.retries}"}
+        retryPolicy:
+          maxRetries: 3
+          fixedDelay: {retryDelay: "30s"}
         """,
         parameters_yaml="""\
         limit: {type: number, default: 20}
-        retries: {type: number, default: 3}
         timeout: {type: string, default: 45s}
         """,
     )
     assert tasks["py_step"].op_kwargs == {"dt": "2026-10-22", "n": 20}
     assert tasks["py_step"].execution_timeout == dt.timedelta(seconds=45)
     assert tasks["py_step"].retries == 3
+    assert tasks["py_step"].retry_delay == dt.timedelta(seconds=30)
     assert tasks["venv_step"].op_kwargs == {"n": 21}
 
 

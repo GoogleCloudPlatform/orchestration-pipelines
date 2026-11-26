@@ -267,11 +267,12 @@ def test_apply_dynamic_bindings_defaults_filtering_and_python_sync(tmp_path):
         defaults:
           projectId: "${parameters.proj}"
           location: "${parameters.loc}"
-          retryPolicy: {maxRetries: "${parameters.retries}"}
+          retryPolicy:
+            maxRetries: 3
+            fixedDelay: {retryDelay: "30s"}
         parameters:
           proj: {type: string, default: dyn-proj}
           loc: {type: string, default: europe-west1}
-          retries: {type: number, default: 3}
           batch_sz: {type: number, default: 50}
         actions:
           - python:
@@ -296,26 +297,20 @@ def test_apply_dynamic_bindings_defaults_filtering_and_python_sync(tmp_path):
     r_ctx = runtime_resolver.build_runtime_pipeline_context(pipeline)
     py_act, bq_act, dts_act = pipeline.actions
 
-    # Local Python consumes retry defaults, not GCP defaults; DTS_SENSOR skips retry.
-    assert [
-        k
-        for k, _ in runtime_resolver._applicable_defaults_bindings(
-            r_ctx, py_act
-        )
-    ] == ["defaults.retry_policy.max_retries"]
+    # Local Python skips GCP defaults; GCP/DTS actions consume project_id and location.
+    assert (
+        runtime_resolver._applicable_defaults_bindings(r_ctx, py_act) == []
+    )
     assert {
         k
         for k, _ in runtime_resolver._applicable_defaults_bindings(
-            r_ctx, dts_act, runtime_resolver.TASK_ROLE_DTS_SENSOR
+            r_ctx, dts_act
         )
     } == {"defaults.project_id", "defaults.location"}
 
     def _builder(op, act, dflt, **_):
         if act.name == "py_step":
-            return {
-                "op_kwargs": dict(act.config.opKwargs or {}),
-                "retries": dflt.retryPolicy.maxRetries,
-            }
+            return {"op_kwargs": dict(act.config.opKwargs or {})}
         return {
             "project_id": dflt.cloudDefault.project,
             "location": act.config.location,
@@ -327,13 +322,12 @@ def test_apply_dynamic_bindings_defaults_filtering_and_python_sync(tmp_path):
             template_searchpath=[str(tmp_path)], doc_md="{}", task_dict={}
         ),
         op_kwargs={"static_dt": "2026-10-22", "size": ""},
-        retries=0,
         hook="stale-hook",
         _op_action_model=copy.deepcopy(py_act),
         _op_pipeline_model=r_ctx,
         _op_kwargs_builder=_builder,
     )
-    ctx = _make_ctx(conf={"batch_sz": 120, "retries": 4})
+    ctx = _make_ctx(conf={"batch_sz": 120})
     runtime_resolver.apply_dynamic_bindings(
         py_op, runtime_resolver.build_cel_eval_context(py_op, ctx)
     )
@@ -342,7 +336,6 @@ def test_apply_dynamic_bindings_defaults_filtering_and_python_sync(tmp_path):
         "static_dt": "2026-10-22",
         "size": 120,
     }
-    assert py_op.retries == 4
     assert "hook" not in py_op.__dict__
 
     bq_op = types.SimpleNamespace(

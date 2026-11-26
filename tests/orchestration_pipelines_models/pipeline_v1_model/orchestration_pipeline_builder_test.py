@@ -1528,7 +1528,6 @@ def test_build_extracts_root_and_action_dynamic_bindings():
     pipeline_def = _make_pipeline(
         parameters={
             "env_project": {"type": "string", "default": "default-proj"},
-            "max_retries": {"type": "number", "default": 2},
             "wait_flag": {"type": "boolean", "default": True},
             "alert_emails": {"type": "array", "default": ["a@example.com"]},
         },
@@ -1536,7 +1535,7 @@ def test_build_extracts_root_and_action_dynamic_bindings():
             "project_id": "${ parameters.env_project }",
             "location": "us-central1",
             "retry_policy": {
-                "max_retries": "${ parameters.max_retries }",
+                "max_retries": 2,
                 "fixed_delay": {"retry_delay": "1m"},
             },
         },
@@ -1580,11 +1579,11 @@ def test_build_extracts_root_and_action_dynamic_bindings():
     assert pipeline_def["defaults"]["project_id"] == "${ parameters.env_project }"
     assert dict(pipeline.dynamic_bindings) == {
         "defaults.project_id": "parameters.env_project",
-        "defaults.retry_policy.max_retries": "parameters.max_retries",
         "notifications.on_pipeline_failure.email": "parameters.alert_emails",
     }
     assert pipeline.defaults.project_id == ""
-    assert pipeline.defaults.retry_policy.max_retries == 0
+    assert pipeline.defaults.retry_policy.max_retries == 2
+    assert pipeline.defaults.retry_policy.fixed_delay.retry_delay == "1m"
     assert list(pipeline.notifications.on_pipeline_failure.email) == []
     assert dict(pipeline.actions[0].python.dynamic_bindings) == {
         "execution_timeout": "parameters.wait_flag ? '30m' : '15m'",
@@ -1629,6 +1628,72 @@ def test_build_extracts_root_and_action_dynamic_bindings():
         (
             {"actions": [{"ai": {"name": "v", "agent_platform": {"create_and_run_custom_job": {"custom_job": {"jobSpec": {"workerPoolSpecs": [{"containerSpec": {"args": ["--a", "${ parameters.bucket }"]}}]}}}}}}]},
             r"Error for field 'actions\[0\]\.ai\..*\.args': individual list elements cannot be parameterized",
+        ),
+        (
+            {
+                "parameters": {"retries": {"type": "number", "default": 2}},
+                "defaults": {"project_id": "p", "location": "us-central1", "retry_policy": {"max_retries": "${ parameters.retries }"}},
+                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "engine": {"local": {}}}}],
+            },
+            r"Error for field 'defaults\.retry_policy\.max_retries': field is not parameterizable",
+        ),
+        (
+            {
+                "parameters": {"retries": {"type": "number", "default": 2}},
+                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "retry_policy": {"max_retries": "${ parameters.retries }"}, "engine": {"local": {}}}}],
+            },
+            r"Error for field 'actions\[0\]\.python\.retry_policy\.max_retries': field is not parameterizable",
+        ),
+        (
+            {
+                "parameters": {"retries": {"type": "number", "default": 2}},
+                "defaults": {"project_id": "p", "location": "us-central1", "execution_config": {"retries": "${ parameters.retries }"}},
+                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "engine": {"local": {}}}}],
+            },
+            r"Error for field 'defaults\.execution_config\.retries': field is not parameterizable",
+        ),
+        (
+            {
+                "parameters": {"delay": {"type": "string", "default": "30s"}},
+                "defaults": {"project_id": "p", "location": "us-central1", "retry_policy": {"max_retries": 2, "fixed_delay": {"retry_delay": "${ parameters.delay }"}}},
+                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "engine": {"local": {}}}}],
+            },
+            r"Error for field 'defaults\.retry_policy\.fixed_delay\.retry_delay': field is not parameterizable",
+        ),
+        (
+            {
+                "parameters": {"delay": {"type": "string", "default": "10s"}},
+                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "retry_policy": {"max_retries": 2, "exponential_backoff": {"initial_delay": "${ parameters.delay }"}}, "engine": {"local": {}}}}],
+            },
+            r"Error for field 'actions\[0\]\.python\.retry_policy\.exponential_backoff\.initial_delay': field is not parameterizable",
+        ),
+        (
+            {
+                "parameters": {"delay": {"type": "string", "default": "5m"}},
+                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "retry_policy": {"max_retries": 2, "exponential_backoff": {"initial_delay": "10s", "max_delay": "${ parameters.delay }"}}, "engine": {"local": {}}}}],
+            },
+            r"Error for field 'actions\[0\]\.python\.retry_policy\.exponential_backoff\.max_delay': field is not parameterizable",
+        ),
+        (
+            {
+                "parameters": {"mult": {"type": "number", "default": 2}},
+                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "retry_policy": {"max_retries": 2, "exponential_backoff": {"initial_delay": "10s", "multiplier": "${ parameters.mult }"}}, "engine": {"local": {}}}}],
+            },
+            r"Error for field 'actions\[0\]\.python\.retry_policy\.exponential_backoff\.multiplier': field is not parameterizable",
+        ),
+        (
+            {
+                "parameters": {"jitter": {"type": "boolean", "default": True}},
+                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "retry_policy": {"max_retries": 2, "exponential_backoff": {"initial_delay": "10s", "randomize_jitter": "${ parameters.jitter }"}}, "engine": {"local": {}}}}],
+            },
+            r"Error for field 'actions\[0\]\.python\.retry_policy\.exponential_backoff\.randomize_jitter': field is not parameterizable",
+        ),
+        (
+            {
+                "parameters": {"tags": {"type": "array", "default": ["daily"]}},
+                "actions": [{"pipeline": {"name": "d", "framework": {"dbt": {"airflow_worker": {"project_directory_path": "dbt", "tags": "${ parameters.tags }"}}}}}],
+            },
+            r"Error for field 'actions\[0\]\.pipeline\.framework\.dbt\.airflow_worker\.tags': field is not parameterizable",
         ),
     ],
 )

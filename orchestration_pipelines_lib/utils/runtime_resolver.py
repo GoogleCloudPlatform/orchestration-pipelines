@@ -541,34 +541,24 @@ def _consumes_gcp_defaults(action_model: Any) -> bool:
 
 
 def _applicable_defaults_bindings(
-    pipeline_model: Any, action_model: Any, task_role: str = TASK_ROLE_MAIN
+    pipeline_model: Any, action_model: Any
 ) -> list[tuple[str, str]]:
     """Filters `defaults.*` bindings to those actually used by `action_model`."""
-    uses_gcp = _consumes_gcp_defaults(action_model)
-    uses_retry = task_role != TASK_ROLE_DTS_SENSOR
-    applicable: list[tuple[str, str]] = []
-    for key, expr in _str_bindings(pipeline_model, "defaults."):
-        if key in (
-            "defaults.project_id",
-            "defaults.projectId",
-            "defaults.location",
-        ):
-            if uses_gcp:
-                applicable.append((key, expr))
-        elif uses_retry:
-            applicable.append((key, expr))
-    return applicable
+    if not _consumes_gcp_defaults(action_model):
+        return []
+    return [
+        (key, expr)
+        for key, expr in _str_bindings(pipeline_model, "defaults.")
+        if key
+        in ("defaults.project_id", "defaults.projectId", "defaults.location")
+    ]
 
 
-def has_applicable_bindings(
-    pipeline_model: Any, action_model: Any, task_role: str = TASK_ROLE_MAIN
-) -> bool:
+def has_applicable_bindings(pipeline_model: Any, action_model: Any) -> bool:
     """Returns True if `action_model` has dynamic bindings to apply at runtime."""
     return bool(
         _str_bindings(action_model)
-        or _applicable_defaults_bindings(
-            pipeline_model, action_model, task_role
-        )
+        or _applicable_defaults_bindings(pipeline_model, action_model)
     )
 
 
@@ -612,7 +602,7 @@ def apply_dynamic_bindings(
     )
     task_role = getattr(operator, "_op_task_role", TASK_ROLE_MAIN)
     defaults_bindings = _applicable_defaults_bindings(
-        pipeline_model, base_action, task_role
+        pipeline_model, base_action
     )
     action_bindings = _str_bindings(base_action)
     if not defaults_bindings and not action_bindings:
@@ -817,10 +807,7 @@ class RuntimeResolutionMixin:
                 else None
             )
             has_run_if = isinstance(run_if, str) and bool(run_if)
-            task_role = getattr(self, "_op_task_role", TASK_ROLE_MAIN)
-            has_bindings = has_applicable_bindings(
-                pipeline_model, action_model, task_role
-            )
+            has_bindings = has_applicable_bindings(pipeline_model, action_model)
             if has_run_if or has_bindings:
                 eval_ctx = build_cel_eval_context(self, context)
                 activation = cel_evaluator.build_cel_activation(eval_ctx)
@@ -899,10 +886,9 @@ class RuntimeResolutionMixin:
         """Restores bindings on resumed worker and harvests deferred output."""
         action_model = getattr(self, "_op_action_model", None)
         pipeline_model = getattr(self, "_op_pipeline_model", None)
-        task_role = getattr(self, "_op_task_role", TASK_ROLE_MAIN)
         if not getattr(
             self, "_op_bindings_applied", False
-        ) and has_applicable_bindings(pipeline_model, action_model, task_role):
+        ) and has_applicable_bindings(pipeline_model, action_model):
             eval_ctx = build_cel_eval_context(self, context)
             apply_dynamic_bindings(self, eval_ctx)
         if action_model is not None or pipeline_model is not None:

@@ -113,7 +113,8 @@ Configuration for pipeline notifications on failure.
 
 Pipelines and actions support automated retries for transient failures. A retry
 policy can be defined globally in `defaults.retryPolicy` or per action in
-`action.retryPolicy`. An action-level policy overrides the global default.
+`action.retryPolicy`. An action-level policy overrides the global default. All
+retry policy fields are static only (not parameterizable via `${ ... }`).
 
 - **`RetryPolicy`**:
   - `max_retries` (int32, **Required**): Maximum number of retry attempts

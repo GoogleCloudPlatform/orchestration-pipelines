@@ -158,13 +158,6 @@ class TestProtoFieldAttributes(unittest.TestCase):
             # Pipeline-level operational & infrastructure settings
             "Defaults.project_id",
             "Defaults.location",
-            "ExecutionConfig.retries",
-            "FixedDelayStrategy.retry_delay",
-            "ExponentialBackoffStrategy.initial_delay",
-            "ExponentialBackoffStrategy.max_delay",
-            "ExponentialBackoffStrategy.multiplier",
-            "ExponentialBackoffStrategy.randomize_jitter",
-            "RetryPolicy.max_retries",
             "OnPipelineFailure.email",
             "OnPipelineSuccess.email",
             # Engines
@@ -217,7 +210,6 @@ class TestProtoFieldAttributes(unittest.TestCase):
             "DataformServiceExecution.repository_id",
             "DataformServiceExecution.workflow_invocation",
             "DbtAirflowExecution.select_models",
-            "DbtAirflowExecution.tags",
             "DataIngestionAction.execution_timeout",
             "DataIngestionAction.run_if",
             "BigQueryDtsSpec.transfer_config_id",
