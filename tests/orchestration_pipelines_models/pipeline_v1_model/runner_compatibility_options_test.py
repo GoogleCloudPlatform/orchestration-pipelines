@@ -166,6 +166,32 @@ def test_enum_value_supported_on_round_trip() -> None:
     ]
 
 
+def test_all_top_level_pipeline_fields_declare_supported_on() -> None:
+    """Ensures every top-level OrchestrationPipeline field declares supported_on."""
+    pipeline_fields = (
+        orchestration_pipeline_pb2.OrchestrationPipeline.DESCRIPTOR.fields
+    )
+
+    missing = [
+        field.name for field in pipeline_fields if not _get_supported_on(field)
+    ]
+
+    assert pipeline_fields
+    assert missing == []
+
+
+def test_all_defaults_fields_declare_supported_on() -> None:
+    """Ensures every Defaults field declares supported_on."""
+    defaults_fields = orchestration_pipeline_pb2.Defaults.DESCRIPTOR.fields
+
+    missing = [
+        field.name for field in defaults_fields if not _get_supported_on(field)
+    ]
+
+    assert defaults_fields
+    assert missing == []
+
+
 def test_all_top_level_actions_declare_supported_on() -> None:
     """Ensures every Action.action oneof branch declares supported_on."""
     action_fields = orchestration_pipeline_pb2.Action.DESCRIPTOR.oneofs_by_name[

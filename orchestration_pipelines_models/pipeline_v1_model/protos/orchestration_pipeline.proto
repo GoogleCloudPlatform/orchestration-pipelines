@@ -23,33 +23,67 @@ import "orchestration_pipelines_models/pipeline_v1_model/protos/validation.proto
 // Pipeline Models
 ////////////////////////
 message OrchestrationPipeline {
-  string model_version = 1 [(pipeline_models.validation.is_required) = true];
+  string model_version = 1 [
+    (pipeline_models.validation.is_required) = true,
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
+  ];
   string pipeline_id = 2 [
     (pipeline_models.validation.is_required) = true,
     (pipeline_models.validation.regex) = "^[a-zA-Z0-9_-]+$",
     (pipeline_models.validation.min_len) = 1,
-    (pipeline_models.validation.max_len) = 64
+    (pipeline_models.validation.max_len) = 64,
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
   ];
-  string description = 3;
-  PipelineRunner runner = 4 [(pipeline_models.validation.disallow_zero_enum) = true];
+  string description = 3 [
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
+  ];
+  PipelineRunner runner = 4 [
+    (pipeline_models.validation.disallow_zero_enum) = true,
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
+  ];
   string owner = 5 [
     (pipeline_models.validation.is_required) = true,
     (pipeline_models.validation.regex) = "^[a-zA-Z0-9_#-]+$",
     (pipeline_models.validation.min_len) = 1,
-    (pipeline_models.validation.max_len) = 32
+    (pipeline_models.validation.max_len) = 32,
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
   ];
-  Defaults defaults = 6 [(pipeline_models.validation.is_required) = true];
-  repeated Trigger triggers = 7; // Can be empty.
-  repeated Action actions = 8 [(pipeline_models.validation.min_items) = 1];
+  // Structural container: runner-scoped without min_version so version checks
+  // report on specific child fields (e.g., defaults.retry_policy).
+  Defaults defaults = 6 [
+    (pipeline_models.validation.is_required) = true,
+    (pipeline_models.validation.supported_on) = { runner: "airflow" }
+  ];
+  // Structural container: runner-scoped without min_version so version checks
+  // report on specific trigger branches (e.g., triggers[0].schedule).
+  // Can be empty.
+  repeated Trigger triggers = 7 [
+    (pipeline_models.validation.supported_on) = { runner: "airflow" }
+  ];
+  // Structural container: runner-scoped without min_version so version checks
+  // report on specific action branches (e.g., actions[0].python).
+  repeated Action actions = 8 [
+    (pipeline_models.validation.min_items) = 1,
+    (pipeline_models.validation.supported_on) = { runner: "airflow" }
+  ];
   // Validation for items in repeated fields (e.g. regex for each tag) is not
   // supported by field options and should be handled in custom logic.
   // Each tag should match: ^[a-zA-Z0-9_-]{1,32}$
-  repeated string tags = 9; // Can be empty.
-  Notification notifications = 10;
+  // Can be empty.
+  repeated string tags = 9 [
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
+  ];
+  Notification notifications = 10 [
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
+  ];
   // Parameters that can be passed to the pipeline when triggered at runtime.
-  map<string, Parameter> parameters = 11;
+  map<string, Parameter> parameters = 11 [
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
+  ];
   // Dynamic CEL expression bindings keyed by field path.
-  map<string, string> dynamic_bindings = 12;
+  map<string, string> dynamic_bindings = 12 [
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
+  ];
 }
 
 message Parameter {
@@ -90,14 +124,21 @@ enum TriggerRule {
 message Defaults {
   string project_id = 1 [
     (pipeline_models.validation.is_required) = true,
-    (pipeline_models.validation.is_parameterizable) = true
+    (pipeline_models.validation.is_parameterizable) = true,
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
   ];
   string location = 2 [
     (pipeline_models.validation.is_required) = true,
-    (pipeline_models.validation.is_parameterizable) = true
+    (pipeline_models.validation.is_parameterizable) = true,
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
   ];
-  ExecutionConfig execution_config = 3 [deprecated = true];
-  RetryPolicy retry_policy = 4;
+  ExecutionConfig execution_config = 3 [
+    deprecated = true,
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
+  ];
+  RetryPolicy retry_policy = 4 [
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "2.9" }
+  ];
 }
 
 message ExecutionConfig {
