@@ -21,7 +21,6 @@ import inspect
 import json
 import logging
 import os
-import re
 import types
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import contextmanager
@@ -81,10 +80,6 @@ if TYPE_CHECKING:
     from airflow.utils.task_group import TaskGroup
 
     from .dag_utils import DAGKwargs
-
-_SQL_QUERY_INTERPOLATION_RE = re.compile(
-    r"\$\{([a-zA-Z0-9_-]+)\}|\{\{\s*([a-zA-Z0-9_-]+)\s*\}\}"
-)
 
 
 @contextmanager
@@ -640,18 +635,6 @@ def create_dataproc_create_batch_operator_task(
         )
 
 
-def _interpolate_sql_params(query: str, params: Mapping[str, Any]) -> str:
-    """Replaces '${key}' and '{{ key }}' placeholders in a SQL query."""
-    return _SQL_QUERY_INTERPOLATION_RE.sub(
-        lambda m: (
-            str(params[key])
-            if (key := m.group(1) or m.group(2)) in params
-            else m.group(0)
-        ),
-        query,
-    )
-
-
 def create_bq_operation_task(
     action: BqOperationActionModel, pipeline: PipelineModel, dag: DAG
 ):
@@ -682,18 +665,6 @@ def create_bq_operation_task(
             query = file_manager.read(action.filename)
         else:
             query = action.query
-
-        if action.params and query:
-            # Defer dynamically bound keys to runtime pre_execute so parse-time
-            # empty-string placeholders do not clobber '${key}' in the query.
-            bindings = action.dynamicBindings or ()
-            if "params" not in bindings:
-                static_params = {
-                    k: v
-                    for k, v in action.params.items()
-                    if f"params.{k}" not in bindings
-                }
-                query = _interpolate_sql_params(query, static_params)
 
         configuration = runtime_kwargs.build_bq_configuration(
             query,

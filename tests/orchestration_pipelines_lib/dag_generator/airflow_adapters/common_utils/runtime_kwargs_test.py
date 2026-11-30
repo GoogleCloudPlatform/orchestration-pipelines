@@ -30,7 +30,7 @@ from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils imp
     gcs_utils,
     runtime_kwargs,
 )
-from orchestration_pipelines_lib.utils import file_manager
+from orchestration_pipelines_lib.utils import file_manager, runtime_resolver
 from tests.conftest import IS_AIRFLOW_2
 
 if IS_AIRFLOW_2:
@@ -209,7 +209,7 @@ def test_bigquery_sql_runtime_binding_interpolates_params_and_inline_query(
 ):
     """Tests BQ SQL file params, inline dynamic query, labels, and Jinja preservation."""
     (tmp_path / "report.sql").write_text(
-        "SELECT @dt FROM `${proj}.${dataset}.${tbl}` WHERE d = '{{ ds }}'",
+        "SELECT @dt FROM `${proj}.${dataset}.${tbl}_${dt}` WHERE d = '{{ ds }}'",
         encoding="utf-8",
     )
     tasks = _run_pipeline_pre_execute(
@@ -250,7 +250,7 @@ def test_bigquery_sql_runtime_binding_interpolates_params_and_inline_query(
     assert bq.impersonation_chain == ["sa1@p.iam.gserviceaccount.com"]
     assert (
         bq.configuration["query"]["query"]
-        == "SELECT @dt FROM `static-p.analytics_prod.orders` WHERE d = '2026-10-22'"
+        == "SELECT @dt FROM `static-p.analytics_prod.orders_2026-10-22` WHERE d = '2026-10-22'"
     )
     qp = {
         p["name"]: p["parameterValue"]["value"]
@@ -638,6 +638,58 @@ def test_runtime_kwargs_helpers_edge_cases():
         run_id="r1",
     )
     assert runtime_kwargs.ai_kwargs(unknown_ai, None, ctx) == {}  # type: ignore[arg-type]
+
+    # interpolate_bq_query_params no-op, falsy/non-mapping values, non-mutation, and DDL
+    assert runtime_resolver.interpolate_bq_query_params(None) is None
+    no_placeholder_cfg = {"query": {"query": "SELECT 1"}}
+    assert (
+        runtime_resolver.interpolate_bq_query_params(no_placeholder_cfg)
+        is no_placeholder_cfg
+    )
+    no_params_cfg = {"query": {"query": "SELECT `${tbl}`"}}
+    assert (
+        runtime_resolver.interpolate_bq_query_params(no_params_cfg)
+        is no_params_cfg
+    )
+    unmatched_cfg = {
+        "query": {
+            "query": "SELECT `${other}`",
+            "queryParameters": [
+                {"name": "tbl", "parameterValue": {"value": "orders"}}
+            ],
+        }
+    }
+    assert (
+        runtime_resolver.interpolate_bq_query_params(unmatched_cfg)
+        is unmatched_cfg
+    )
+    mixed_cfg = {
+        "query": {
+            "query": "${stmt} `${keep}` `${bad}` `${zero}` `${flag}` `${empty}`",
+            "writeDisposition": "WRITE_TRUNCATE",
+            "createDisposition": "CREATE_IF_NEEDED",
+            "queryParameters": [
+                {"name": "stmt", "parameterValue": {"value": "create table"}},
+                {"name": "keep", "parameterValue": None},
+                {"name": "bad", "parameterValue": "invalid"},
+                {"name": "zero", "parameterValue": {"value": 0}},
+                {"name": "flag", "parameterValue": {"value": False}},
+                {"name": "empty", "parameterValue": {"value": ""}},
+            ],
+        }
+    }
+    updated_cfg = runtime_resolver.interpolate_bq_query_params(mixed_cfg)
+    assert updated_cfg is not mixed_cfg
+    assert (
+        mixed_cfg["query"]["query"]
+        == "${stmt} `${keep}` `${bad}` `${zero}` `${flag}` `${empty}`"
+    )
+    assert (
+        updated_cfg["query"]["query"]
+        == "create table `${keep}` `${bad}` `0` `False` ``"
+    )
+    assert "writeDisposition" not in updated_cfg["query"]
+    assert "createDisposition" not in updated_cfg["query"]
 
 
 def test_dataform_vars_dashes_notebook_bad_json_and_param_preserving(

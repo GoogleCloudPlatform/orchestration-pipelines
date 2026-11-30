@@ -1958,15 +1958,15 @@ def test_create_bq_operation_task_with_params(
     "orchestration_pipelines_lib.dag_generator.airflow_adapters."
     "common_utils.task_utils.FileManager"
 )
-def test_create_bq_operation_task_interpolates_params_in_sql_file(
+def test_create_bq_operation_task_interpolates_params_in_sql_file_at_runtime(
     mock_file_manager_cls, bq_operation_action, pipeline, sample_dag
 ):
-    """Tests ${param} and {{ param }} interpolation in .sql files."""
+    """Tests `${param}` interpolation is deferred from parse time to pre_execute."""
     sql_content = (
         "ASSERT (\n"
         "  SELECT COUNT(*) > 0\n"
         "  FROM `${project}.${dataset}.${orders_table}` o\n"
-        "  JOIN `{{ project }}.{{dataset}}.{{  users_table  }}` u\n"
+        "  JOIN `${project}.${dataset}.${users_table}` u\n"
         "    ON o.user_id = u.id\n"
         "  WHERE o.status = @status\n"
         "    AND o.dt = '{{ ds }}'\n"
@@ -1993,7 +1993,14 @@ def test_create_bq_operation_task_interpolates_params_in_sql_file(
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
 
     mock_fm.read.assert_called_once_with("queries/assert_orders.sql")
-    assert task.configuration["query"]["query"] == (
+    # Parse time leaves SQL untouched so dag-processor avoids regex work.
+    assert task.configuration["query"]["query"] == sql_content
+    assert len(task.configuration["query"]["queryParameters"]) == 5
+
+    clone = task.prepare_for_execution()
+    assert clone.sql == sql_content  # Prime cached_property before pre_execute.
+    clone.pre_execute({})
+    expected_sql = (
         "ASSERT (\n"
         "  SELECT COUNT(*) > 0\n"
         "  FROM `my-gcp-project.analytics_dev.orders` o\n"
@@ -2004,36 +2011,42 @@ def test_create_bq_operation_task_interpolates_params_in_sql_file(
         "    AND o.note != '${untouched_var}'\n"
         ") AS 'Expected matching orders';"
     )
-    assert len(task.configuration["query"]["queryParameters"]) == 5
+    assert clone.configuration["query"]["query"] == expected_sql
+    assert clone.sql == expected_sql
+    # Shallow clone pre_execute does not mutate the original DAG task config.
+    assert task.configuration["query"]["query"] == sql_content
 
 
 def test_create_bq_operation_task_interpolates_inline_query_single_pass(
     bq_operation_action, pipeline, sample_dag
 ):
-    """Tests inline ${param} and {{ param }} interpolation is single-pass."""
+    """Tests inline `${param}` interpolation runs single-pass in pre_execute."""
+    raw_query = (
+        "CREATE TABLE IF NOT EXISTS "
+        "`${my-project}.${dataset}.${a}_{{ dataset }}` (id INT64)"
+    )
     action = replace(
         bq_operation_action,
-        query=(
-            "CREATE TABLE IF NOT EXISTS "
-            "`${my-project}.{{ dataset }}.${a}_{{ c }}` (id INT64)"
-        ),
+        query=raw_query,
         params={
             "my-project": "prod-proj",
             "dataset": "raw_ds",
-            "a": "{{ b }}",
-            "c": "${b}",
+            "a": "${b}",
             "b": "should_not_cascade",
         },
     )
 
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
 
-    assert task.configuration["query"]["query"] == (
-        "CREATE TABLE IF NOT EXISTS "
-        "`prod-proj.raw_ds.{{ b }}_${b}` (id INT64)"
-    )
+    assert task.configuration["query"]["query"] == raw_query
     assert "writeDisposition" not in task.configuration["query"]
     assert "createDisposition" not in task.configuration["query"]
+
+    task.pre_execute({})
+    assert task.configuration["query"]["query"] == (
+        "CREATE TABLE IF NOT EXISTS "
+        "`prod-proj.raw_ds.${b}_{{ dataset }}` (id INT64)"
+    )
 
 
 def test_create_bq_operation_task_raises_on_invalid_destination_table(
@@ -2639,21 +2652,19 @@ def test_creates_orchestration_task_passes_action_params_as_conf(
     assert result.conf == {"env": "staging", "limit": 25}
 
 
-def test_create_bq_operation_task_defers_dynamically_bound_sql_params(
+def test_create_bq_operation_task_defers_all_sql_params_until_pre_execute(
     bq_operation_action, pipeline, sample_dag
 ):
-    """Tests dynamically bound SQL params stay as `${key}` placeholders at parse time."""
+    """Tests static and dynamic SQL params stay as `${key}` at parse time."""
+    raw_query = "SELECT * FROM `${my-project}.${dataset}.orders`"
     action = replace(
         bq_operation_action,
-        query="SELECT * FROM `${my-project}.${dataset}.orders`",
+        query=raw_query,
         params={"my-project": "prod-proj", "dataset": ""},
         dynamicBindings={"params.dataset": "outputs.step1.value.dataset"},
     )
     task = create_bq_operation_task(action, pipeline, dag=sample_dag)
-    assert (
-        task.configuration["query"]["query"]
-        == "SELECT * FROM `prod-proj.${dataset}.orders`"
-    )
+    assert task.configuration["query"]["query"] == raw_query
 
 
 def test_python_script_task_user_task_kwarg_does_not_shadow_ti_task(

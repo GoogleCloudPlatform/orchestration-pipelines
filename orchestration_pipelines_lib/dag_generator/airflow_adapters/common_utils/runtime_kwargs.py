@@ -20,7 +20,6 @@ import copy
 import dataclasses
 import json
 import os
-import re
 import shlex
 from collections.abc import Mapping, Sequence
 from typing import Any
@@ -45,6 +44,7 @@ from orchestration_pipelines_lib.utils.runtime_resolver import (
     TASK_ROLE_CREATE_CLUSTER,
     TASK_ROLE_DELETE_CLUSTER,
     TASK_ROLE_DTS_SENSOR,
+    extract_bq_query_params,
     filter_airflow_task_params,
     merge_rendered,
 )
@@ -52,7 +52,6 @@ from orchestration_pipelines_lib.utils.runtime_resolver import (
 from . import dataproc_utils, gcs_utils
 from .retry_resolver import RetryResolver
 
-_RUNTIME_SQL_PARAM_RE = re.compile(r"\$\{([a-zA-Z0-9_-]+)\}")
 _NO_TIMEOUT_ROLES = frozenset(
     {
         TASK_ROLE_CREATE_CLUSTER,
@@ -91,20 +90,6 @@ def _align_map_order(
         if k not in ordered:
             ordered[k] = v
     return ordered
-
-
-def _interpolate_runtime_sql_params(
-    query: str, params: Mapping[str, Any]
-) -> str:
-    """Replaces '${key}' placeholders at runtime without touching Jinja."""
-    return _RUNTIME_SQL_PARAM_RE.sub(
-        lambda m: (
-            str(val)
-            if (k := m.group(1)) in params and (val := params[k]) is not None
-            else m.group(0)
-        ),
-        query,
-    )
 
 
 def build_local_dataform_cmd(
@@ -532,19 +517,13 @@ def bq_operation_kwargs(
     query = str(cur_query_cfg.get("query") or action.query or "")
     params: Mapping[str, Any] | None = action.params
     if ctx.is_resolved:
-        cur_qp = {
-            item["name"]: item.get("parameterValue", {}).get("value")
-            for item in (cur_query_cfg.get("queryParameters") or ())
-            if isinstance(item, Mapping) and isinstance(item.get("name"), str)
-        }
+        cur_qp = extract_bq_query_params(cur_query_cfg)
         aligned = _align_map_order(ctx.base_action.params, action.params)
         params = (
             merge_rendered(cur_qp, ctx.base_action.params or {}, aligned)
             if aligned
             else None
         )
-        if params and _has_bound_prefix(ctx.action_paths, "params"):
-            query = _interpolate_runtime_sql_params(query, params)
 
     return {
         "location": action.config.location,

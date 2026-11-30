@@ -22,6 +22,7 @@ import datetime
 import itertools
 import json
 import logging
+import re
 from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
 from typing import Any
@@ -48,6 +49,10 @@ from orchestration_pipelines_lib.utils import (
 from orchestration_pipelines_lib.utils import output_harvester as harvester
 from orchestration_pipelines_lib.utils.cel_evaluator import (
     evaluate_cel_expression as evaluate_cel_expression,
+)
+from orchestration_pipelines_lib.utils.metrics import (
+    ActionExecutionEngine,
+    ActionExecutionType,
 )
 from orchestration_pipelines_models.pipeline_v1_model.pipeline_validation import (
     PipelineValidator,
@@ -742,6 +747,54 @@ def _push_failure_output(operator: Any, context: Any) -> None:
         )
 
 
+_SQL_PARAM_RE = re.compile(r"\$\{([a-zA-Z0-9_-]+)\}")
+
+
+def extract_bq_query_params(
+    query_config: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Extracts BigQuery query parameter values keyed by parameter name."""
+    return {
+        item["name"]: (
+            pv.get("value")
+            if isinstance(pv := item.get("parameterValue"), Mapping)
+            else None
+        )
+        for item in (query_config.get("queryParameters") or ())
+        if isinstance(item, Mapping) and isinstance(item.get("name"), str)
+    }
+
+
+def interpolate_bq_query_params(configuration: Any) -> Any:
+    """Returns `configuration` with `${key}` placeholders replaced in SQL."""
+    query_config = (
+        configuration.get("query")
+        if isinstance(configuration, Mapping)
+        else None
+    )
+    if not isinstance(query_config, Mapping):
+        return configuration
+    query = query_config.get("query")
+    if not isinstance(query, str) or "${" not in query:
+        return configuration
+    params = extract_bq_query_params(query_config)
+    if not params:
+        return configuration
+
+    def _replace_placeholder(match: re.Match[str]) -> str:
+        value = params.get(match.group(1))
+        return str(value) if value is not None else match.group(0)
+
+    rendered = _SQL_PARAM_RE.sub(_replace_placeholder, query)
+    if rendered == query:
+        return configuration
+    new_query_config = {**query_config, "query": rendered}
+    if rendered.strip().upper().startswith("CREATE"):
+        new_query_config.pop("writeDisposition", None)
+        new_query_config.pop("createDisposition", None)
+    return {**configuration, "query": new_query_config}
+
+
 class RuntimeResolutionMixin:
     """Mixin for CEL evaluation, `run_if` skipping, and output harvesting."""
 
@@ -792,6 +845,17 @@ class RuntimeResolutionMixin:
                     )
                     self._op_bindings_applied = True
             harvester.inject_dataproc_output_uri(self, context)
+
+        if (
+            getattr(self, "_op_action_type", None) == ActionExecutionType.SQL
+            and getattr(self, "_op_engine", None)
+            == ActionExecutionEngine.BIGQUERY
+        ):
+            configuration = getattr(self, "configuration", None)
+            updated = interpolate_bq_query_params(configuration)
+            if updated is not configuration:
+                self.configuration = updated
+                self.__dict__.pop("sql", None)
 
         if callable(super_pre := getattr(super(), "pre_execute", None)):
             super_pre(context)

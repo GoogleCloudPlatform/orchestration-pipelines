@@ -233,15 +233,15 @@ Executes SQL queries on BigQuery or Spark.
     - `path`: Path to a `.sql` file.
   - `params` (`map<string, string>`): Parameters passed to the SQL job:
     - **BigQuery (`bigquery`)**: Interpolates `${param}` placeholders in SQL
-      text (e.g., `FROM`/`JOIN` table or dataset identifiers; static keys also
-      support legacy `{{ param }}` at parse time, while dynamic `${ ... }` keys
-      interpolate `${param}` at runtime), and binds all entries as `@param`
-      BigQuery `STRING` query parameters (use `CAST(@param AS ...)` for
-      non-string comparisons).
+      text (e.g., `FROM`/`JOIN` table or dataset identifiers) on the worker
+      during `pre_execute()` after Airflow Jinja rendering, and binds all
+      entries as `@param` BigQuery `STRING` query parameters (use
+      `CAST(@param AS ...)` for non-string comparisons). `{{ ... }}` stays
+      reserved for Airflow Jinja macros (e.g., `{{ ds }}`).
     - **Dataproc (`dataproc_serverless` / `dataproc_on_gce`)**: Passed via
       `query_variables` / `script_variables` and substituted using `${param}`
-      for both `WHERE` value filters and SQL identifiers (`@param` and
-      `{{ param }}` do not apply).
+      for both `WHERE` value filters and SQL identifiers (`@param` does not
+      apply).
   - `labels` (`map<string, string>`): Labels to apply to the SQL job.
 - **Examples**:
   - [pipeline-sql-on-bigquery.yml (BigQuery)](../examples/pipeline-sql-on-bigquery.yml)
