@@ -16,11 +16,14 @@
 
 import json
 import os
+import types
 from dataclasses import replace
 from datetime import timedelta
+from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
+from airflow.models import DAG
 
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.task_utils import (  # noqa: E501
     _get_config_or_default,
@@ -2072,6 +2075,360 @@ def test_create_bq_operation_task_raises_on_invalid_destination_table(
         create_bq_operation_task(action, pipeline, dag=sample_dag)
 
     assert isinstance(exc_info.value.__cause__, ValueError)
+
+
+def test_bq_operator_renders_jinja_in_sql_and_params(
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Preserves Airflow Jinja rendering in SQL query and queryParameters."""
+    action = replace(
+        bq_operation_action,
+        query="SELECT @ds_p FROM `p.d.t` WHERE dt = '{{ ds }}'",
+        params={"ds_p": "{{ ds }}", "uval": "{{ dag_run.conf.uval }}"},
+    )
+    task = create_bq_operation_task(action, pipeline, dag=sample_dag)
+    context = {
+        "ds": "2026-10-22",
+        "dag_run": types.SimpleNamespace(
+            conf={"uval": "'; DROP TABLE users; --"}
+        ),
+        "params": {},
+    }
+
+    task.render_template_fields(context)
+
+    assert (
+        task.configuration["query"]["query"]
+        == "SELECT @ds_p FROM `p.d.t` WHERE dt = '2026-10-22'"
+    )
+    assert task.configuration["query"]["queryParameters"] == [
+        {
+            "name": "ds_p",
+            "parameterType": {"type": "STRING"},
+            "parameterValue": {"value": "2026-10-22"},
+        },
+        {
+            "name": "uval",
+            "parameterType": {"type": "STRING"},
+            "parameterValue": {"value": "'; DROP TABLE users; --"},
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    "evil_dataset",
+    [
+        "evil; DROP TABLE x",
+        "evil--ds",
+        "a.b",
+        "evil`tbl",
+        "",
+        "a" * 1025,
+    ],
+)
+def test_bq_operator_rejects_malicious_rendered_destination_table_at_pre_execute(
+    evil_dataset: str,
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Rejects unsafe rendered destinationTable segments in pre_execute()."""
+    action = replace(
+        bq_operation_action,
+        query="SELECT 1",
+        config=replace(
+            bq_operation_action.config,
+            destinationTable="my-proj.{{ dag_run.conf.dataset }}.orders",
+        ),
+    )
+    task = create_bq_operation_task(action, pipeline, dag=sample_dag)
+    context = {
+        "dag_run": types.SimpleNamespace(conf={"dataset": evil_dataset}),
+        "params": {},
+    }
+    task.render_template_fields(context)
+
+    with pytest.raises(ValueError, match="datasetId"):
+        task.pre_execute(context)
+
+
+def test_bq_operator_allows_valid_rendered_destination_table_at_pre_execute(
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Allows safe rendered destinationTable segments through pre_execute()."""
+    action = replace(
+        bq_operation_action,
+        query="SELECT 1",
+        config=replace(
+            bq_operation_action.config,
+            destinationTable="my-proj.{{ dag_run.conf.dataset }}.orders",
+        ),
+    )
+    task = create_bq_operation_task(action, pipeline, dag=sample_dag)
+    context = {
+        "dag_run": types.SimpleNamespace(conf={"dataset": "analytics_prod"}),
+        "params": {},
+    }
+
+    task.render_template_fields(context)
+    task.pre_execute(context)
+
+    assert task.configuration["query"]["destinationTable"] == {
+        "projectId": "my-proj",
+        "datasetId": "analytics_prod",
+        "tableId": "orders",
+    }
+
+
+@pytest.mark.parametrize(
+    "ds_nodash",
+    [
+        "20261203",
+        "__NULL__",
+        "__UNPARTITIONED__",
+        "-100",
+    ],
+)
+def test_bq_operator_allows_valid_jinja_partition_decorator_at_pre_execute(
+    ds_nodash: str,
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Allows valid rendered Jinja partition decorators in pre_execute()."""
+    action = replace(
+        bq_operation_action,
+        query="SELECT 1",
+        config=replace(
+            bq_operation_action.config,
+            destinationTable="my-proj.my_ds.orders${{ ds_nodash }}",
+        ),
+    )
+    task = create_bq_operation_task(action, pipeline, dag=sample_dag)
+    context = {
+        "ds_nodash": ds_nodash,
+        "params": {},
+    }
+
+    task.render_template_fields(context)
+    task.pre_execute(context)
+
+    assert task.configuration["query"]["destinationTable"] == {
+        "projectId": "my-proj",
+        "datasetId": "my_ds",
+        "tableId": f"orders${ds_nodash}",
+    }
+
+
+@pytest.mark.parametrize(
+    "ds_nodash",
+    [
+        "20261203; DROP TABLE x",
+        "bad",
+        "2026$1",
+        "",
+    ],
+)
+def test_bq_operator_rejects_malicious_jinja_partition_decorator_at_pre_execute(
+    ds_nodash: str,
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Rejects unsafe rendered Jinja partition decorators in pre_execute()."""
+    action = replace(
+        bq_operation_action,
+        query="SELECT 1",
+        config=replace(
+            bq_operation_action.config,
+            destinationTable="my-proj.my_ds.orders${{ ds_nodash }}",
+        ),
+    )
+    task = create_bq_operation_task(action, pipeline, dag=sample_dag)
+    context = {
+        "ds_nodash": ds_nodash,
+        "params": {},
+    }
+    task.render_template_fields(context)
+
+    with pytest.raises(ValueError, match="tableId"):
+        task.pre_execute(context)
+
+
+@pytest.mark.parametrize(
+    ("dataset_expr", "params", "conf", "expected_dataset"),
+    [
+        (
+            "{% if params.prod %}prod_ds{% else %}dev_ds{% endif %}",
+            {"prod": True},
+            {},
+            "prod_ds",
+        ),
+        (
+            "{% if params.prod %}prod_ds{% else %}dev_ds{% endif %}",
+            {"prod": False},
+            {},
+            "dev_ds",
+        ),
+        (
+            "{%- if params.prod -%}prod_ds{%- else -%}dev_ds{%- endif -%}",
+            {"prod": True},
+            {},
+            "prod_ds",
+        ),
+        (
+            "{# target.dataset #}analytics_ds",
+            {},
+            {},
+            "analytics_ds",
+        ),
+        (
+            "{# target.dataset #}{{ dag_run.conf.dataset }}",
+            {},
+            {"dataset": "analytics_prod"},
+            "analytics_prod",
+        ),
+    ],
+)
+def test_bq_operator_allows_valid_jinja_control_and_comment_destination_table(
+    dataset_expr: str,
+    params: dict[str, Any],
+    conf: dict[str, Any],
+    expected_dataset: str,
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Allows valid rendered Jinja control and comment destinationTable."""
+    action = replace(
+        bq_operation_action,
+        query="SELECT 1",
+        config=replace(
+            bq_operation_action.config,
+            destinationTable=f"my-proj.{dataset_expr}.orders",
+        ),
+    )
+    task = create_bq_operation_task(action, pipeline, dag=sample_dag)
+    context = {
+        "dag_run": types.SimpleNamespace(conf=conf),
+        "params": params,
+    }
+
+    task.render_template_fields(context)
+    task.pre_execute(context)
+
+    assert task.configuration["query"]["destinationTable"] == {
+        "projectId": "my-proj",
+        "datasetId": expected_dataset,
+        "tableId": "orders",
+    }
+
+
+@pytest.mark.parametrize(
+    ("dataset_expr", "params", "conf"),
+    [
+        (
+            "{% if params.prod %}prod_ds{% else %}dev--bad{% endif %}",
+            {"prod": False},
+            {},
+        ),
+        (
+            (
+                "{% if params.prod %}{{ dag_run.conf.dataset }}"
+                "{% else %}dev_ds{% endif %}"
+            ),
+            {"prod": True},
+            {"dataset": "evil; DROP TABLE x"},
+        ),
+        (
+            "{% if params.prod %}{% endif %}",
+            {"prod": True},
+            {},
+        ),
+        (
+            "{# target.dataset #}evil--ds",
+            {},
+            {},
+        ),
+        (
+            "{# target.dataset #}{{ dag_run.conf.dataset }}",
+            {},
+            {"dataset": "evil; DROP TABLE x"},
+        ),
+        (
+            "{# target.dataset #}",
+            {},
+            {},
+        ),
+    ],
+)
+def test_bq_operator_rejects_malicious_jinja_control_and_comment_destination_table(
+    dataset_expr: str,
+    params: dict[str, Any],
+    conf: dict[str, Any],
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Rejects unsafe rendered Jinja control and comment destinationTable."""
+    action = replace(
+        bq_operation_action,
+        query="SELECT 1",
+        config=replace(
+            bq_operation_action.config,
+            destinationTable=f"my-proj.{dataset_expr}.orders",
+        ),
+    )
+    task = create_bq_operation_task(action, pipeline, dag=sample_dag)
+    context = {
+        "dag_run": types.SimpleNamespace(conf=conf),
+        "params": params,
+    }
+    task.render_template_fields(context)
+
+    with pytest.raises(ValueError, match="datasetId"):
+        task.pre_execute(context)
+
+
+@pytest.mark.parametrize(
+    "project_id",
+    [
+        "google.com:my-project",
+        "example.com:my-project",
+        "s3ns:my-project",
+        "123456789012",
+    ],
+)
+def test_bq_operator_allows_templated_scoped_and_numeric_project(
+    project_id: str,
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Allows rendered domain-scoped and numeric projects in pre_execute()."""
+    action = replace(
+        bq_operation_action,
+        query="SELECT 1",
+        config=replace(
+            bq_operation_action.config,
+            destinationTable="{{ params.project }}.my_ds.orders",
+        ),
+    )
+    task = create_bq_operation_task(action, pipeline, dag=sample_dag)
+    context = {"params": {"project": project_id}}
+
+    task.render_template_fields(context)
+    task.pre_execute(context)
+
+    assert task.configuration["query"]["destinationTable"] == {
+        "projectId": project_id,
+        "datasetId": "my_ds",
+        "tableId": "orders",
+    }
 
 
 @pytest.fixture

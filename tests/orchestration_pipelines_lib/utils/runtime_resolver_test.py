@@ -858,3 +858,154 @@ def test_extract_asset_event_params_skips_non_dataset_runs_and_guards_errors(
             )["parameters"]["num"]
             == 5
         )
+
+
+@pytest.mark.parametrize(
+    ("dest", "bad_part"),
+    [
+        (
+            {"projectId": None, "datasetId": "my_ds", "tableId": "orders"},
+            "projectId",
+        ),
+        (
+            {"projectId": "my-proj", "datasetId": 123, "tableId": "orders"},
+            "datasetId",
+        ),
+        (
+            {"projectId": "my-proj", "datasetId": "my_ds"},
+            "tableId",
+        ),
+        (
+            {
+                "projectId": "my-proj",
+                "datasetId": "{{ ds }}",
+                "tableId": "orders",
+            },
+            "datasetId",
+        ),
+        (
+            {
+                "projectId": "my-proj",
+                "datasetId": "{% if x %}a{% endif %}",
+                "tableId": "orders",
+            },
+            "datasetId",
+        ),
+        (
+            {
+                "projectId": "my-proj",
+                "datasetId": "{# c #}ds",
+                "tableId": "orders",
+            },
+            "datasetId",
+        ),
+        (
+            {
+                "projectId": "example.com:short",
+                "datasetId": "my_ds",
+                "tableId": "orders",
+            },
+            "projectId",
+        ),
+        (
+            {
+                "projectId": "-bad.com:my-proj",
+                "datasetId": "my_ds",
+                "tableId": "orders",
+            },
+            "projectId",
+        ),
+    ],
+)
+def test_validate_bq_destination_table_dict_rejects_invalid_parts(
+    dest: dict[str, Any],
+    bad_part: str,
+) -> None:
+    """Rejects non-string, missing, or unrendered Jinja parts by default."""
+    with pytest.raises(ValueError, match=bad_part):
+        runtime_resolver.validate_bq_destination_table_dict(dest)
+
+
+@pytest.mark.parametrize(
+    "dest",
+    [
+        {"projectId": "my-proj", "datasetId": "{{ ds }}", "tableId": "orders"},
+        {
+            "projectId": "my-proj",
+            "datasetId": "{% if x %}a{% endif %}",
+            "tableId": "orders",
+        },
+        {
+            "projectId": "my-proj",
+            "datasetId": "{# c #}ds",
+            "tableId": "orders",
+        },
+    ],
+)
+def test_validate_bq_destination_table_dict_allows_jinja_when_enabled(
+    dest: dict[str, Any],
+) -> None:
+    """Defers validation for Jinja parts when allow_jinja is True."""
+    runtime_resolver.validate_bq_destination_table_dict(dest, allow_jinja=True)
+
+
+@pytest.mark.parametrize(
+    ("dest", "bad_part"),
+    [
+        (
+            {
+                "projectId": "bad_proj",
+                "datasetId": "{{ ds }}",
+                "tableId": "orders",
+            },
+            "projectId",
+        ),
+        (
+            {
+                "projectId": "my-proj",
+                "datasetId": "bad-ds",
+                "tableId": "{% if x %}a{% endif %}",
+            },
+            "datasetId",
+        ),
+        (
+            {
+                "projectId": "my-proj",
+                "datasetId": "{# c #}ds",
+                "tableId": "orders$bad",
+            },
+            "tableId",
+        ),
+    ],
+)
+def test_validate_bq_dest_dict_rejects_invalid_static_with_jinja(
+    dest: dict[str, Any],
+    bad_part: str,
+) -> None:
+    """Rejects invalid static parts even when another part uses Jinja."""
+    with pytest.raises(ValueError, match=bad_part):
+        runtime_resolver.validate_bq_destination_table_dict(
+            dest, allow_jinja=True
+        )
+
+
+@pytest.mark.parametrize(
+    "project_id",
+    [
+        "example.com:my-project",
+        "google.com:my-project",
+        "s3ns:my-project",
+        "123456789012",
+    ],
+)
+def test_validate_bq_dest_dict_allows_scoped_and_numeric_projects(
+    project_id: str,
+) -> None:
+    """Accepts domain-scoped and numeric GCP project IDs."""
+    dest = {
+        "projectId": project_id,
+        "datasetId": "my_ds",
+        "tableId": "orders",
+    }
+
+    runtime_resolver.validate_bq_destination_table_dict(dest)

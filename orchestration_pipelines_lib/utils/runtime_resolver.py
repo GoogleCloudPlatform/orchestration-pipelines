@@ -23,6 +23,7 @@ import itertools
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
 from typing import Any
@@ -75,6 +76,21 @@ except ImportError:  # pragma: no cover
         AirflowSkipException,
         TaskDeferred,
     )
+
+BQ_DEST_PART_NAMES = ("projectId", "datasetId", "tableId")
+JINJA_BLOCK_DELIMITERS = (("{{", "}}"), ("{%", "%}"), ("{#", "#}"))
+_JINJA_OPEN_TOKENS = tuple(open_tok for open_tok, _ in JINJA_BLOCK_DELIMITERS)
+
+_SQL_PARAM_RE = re.compile(r"\$\{([a-zA-Z0-9_-]+)\}")
+_MAX_BQ_IDENTIFIER_LENGTH = 1024
+_BQ_PROJECT_ID_RE = re.compile(
+    r"(?:[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?:)?"
+    r"[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{1,20}"
+)
+_BQ_DATASET_ID_RE = re.compile(r"[a-zA-Z0-9_]+")
+_BQ_PARTITION_DECORATOR_RE = re.compile(r"-?[0-9]+|__NULL__|__UNPARTITIONED__")
+_BQ_TABLE_UNICODE_PREFIXES = ("L", "M", "N")
+_BQ_TABLE_UNICODE_CATEGORIES = frozenset({"Pc", "Pd", "Zs"})
 
 _NON_FAILURE_SIGNAL_NAMES = frozenset(
     {
@@ -737,7 +753,63 @@ def _push_failure_output(operator: Any, context: Any) -> None:
         )
 
 
-_SQL_PARAM_RE = re.compile(r"\$\{([a-zA-Z0-9_-]+)\}")
+def _is_valid_bq_project_id(value: str) -> bool:
+    """Checks whether ``value`` matches GCP project ID syntax."""
+    return bool(_BQ_PROJECT_ID_RE.fullmatch(value))
+
+
+def _is_valid_bq_dataset_id(value: str) -> bool:
+    """Checks whether ``value`` matches BigQuery dataset ID syntax."""
+    return len(value) <= _MAX_BQ_IDENTIFIER_LENGTH and bool(
+        _BQ_DATASET_ID_RE.fullmatch(value)
+    )
+
+
+def _is_valid_bq_table_id(value: str) -> bool:
+    """Checks whether ``value`` matches BigQuery table ID and partition syntax."""
+    if not value or len(value.encode("utf-8")) > _MAX_BQ_IDENTIFIER_LENGTH:
+        return False
+    base_name, sep, decorator = value.partition("$")
+    if sep and not _BQ_PARTITION_DECORATOR_RE.fullmatch(decorator):
+        return False
+    if not base_name or not base_name.strip():
+        return False
+    return all(
+        (cat := unicodedata.category(ch))[0] in _BQ_TABLE_UNICODE_PREFIXES
+        or cat in _BQ_TABLE_UNICODE_CATEGORIES
+        for ch in base_name
+    )
+
+
+_BQ_DEST_PART_VALIDATORS: Mapping[str, Callable[[str], bool]] = {
+    "projectId": _is_valid_bq_project_id,
+    "datasetId": _is_valid_bq_dataset_id,
+    "tableId": _is_valid_bq_table_id,
+}
+
+
+def _validate_bq_destination_part(name: str, value: Any) -> None:
+    """Validates a single BigQuery ``destinationTable`` segment."""
+    validator = _BQ_DEST_PART_VALIDATORS[name]
+    if not isinstance(value, str) or not validator(value):
+        raise ValueError(
+            f"Invalid BigQuery destinationTable part '{name}': {value!r}."
+        )
+
+
+def validate_bq_destination_table_dict(
+    dest: Mapping[str, Any], *, allow_jinja: bool = False
+) -> None:
+    """Validates BigQuery ``destinationTable`` mapping parts."""
+    for name in BQ_DEST_PART_NAMES:
+        value = dest.get(name)
+        if (
+            allow_jinja
+            and isinstance(value, str)
+            and any(tok in value for tok in _JINJA_OPEN_TOKENS)
+        ):
+            continue
+        _validate_bq_destination_part(name, value)
 
 
 def extract_bq_query_params(
@@ -839,6 +911,13 @@ class RuntimeResolutionMixin:
             == ActionExecutionEngine.BIGQUERY
         ):
             configuration = getattr(self, "configuration", None)
+            if isinstance(configuration, Mapping) and isinstance(
+                query_cfg := configuration.get("query"), Mapping
+            ):
+                dest = query_cfg.get("destinationTable")
+                if isinstance(dest, Mapping):
+                    validate_bq_destination_table_dict(dest)
+
             updated = interpolate_bq_query_params(configuration)
             if updated is not configuration:
                 self.configuration = updated

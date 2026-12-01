@@ -24,6 +24,8 @@ from collections.abc import Mapping
 from typing import Any
 from unittest.mock import patch
 
+import pytest
+
 from orchestration_pipelines_lib import api
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils import (  # noqa: E501
     action_handler_registry,
@@ -789,3 +791,128 @@ def test_dataform_vars_dashes_notebook_bad_json_and_param_preserving(
                 .__setitem__(3, "{invalid-json")
             ),
         )
+
+
+@pytest.mark.parametrize(
+    "bad_dest",
+    [
+        "short.ds.tbl",
+        f"{'a' * 31}.ds.tbl",
+        "My-Proj.ds.tbl",
+        "my_proj.ds.tbl",
+        "1my-proj.ds.tbl",
+        "my-proj-.ds.tbl",
+        "bad_proj.{{ ds_nodash }}.orders",
+        "my-proj.my-ds.tbl",
+        "my-proj.ds--2.tbl",
+        "my-proj.ds;DROP.tbl",
+        "my-proj.ds\n.tbl",
+        f"my-proj.{'a' * 1025}.tbl",
+        "my-proj.ds.tbl;DROP",
+        "my-proj.ds.evil`tbl",
+        "my-proj.ds.tbl\n",
+        "my-proj.ds.   ",
+        f"my-proj.ds.{'a' * 1025}",
+        f"my-proj.ds.{'é' * 513}",
+        "my-proj.ds.orders$",
+        "my-proj.ds.orders$bad",
+        "my-proj.ds.$20260101",
+        "my-proj.ds.orders$2026$1",
+        ":my-proj.ds.tbl",
+        "-bad:my-proj.ds.tbl",
+        "bad-:my-proj.ds.tbl",
+        "s3ns:short.ds.tbl",
+        f"{'1' * 21}.ds.tbl",
+    ],
+)
+def test_build_bq_configuration_rejects_malformed_destination_table(
+    bad_dest: str,
+) -> None:
+    """Rejects unsafe characters or oversize segments in destinationTable."""
+    with pytest.raises(ValueError):
+        runtime_kwargs.build_bq_configuration("SELECT 1", None, None, bad_dest)
+
+
+@pytest.mark.parametrize(
+    "valid_dest",
+    [
+        "my--proj.my_ds.orders",
+        "abcdef.Analytics_2026.orders",
+        f"{'a' * 30}.{'b' * 1024}.{'c' * 1024}",
+        "my-proj.my_ds.my--tbl",
+        "my-proj.my_ds.-leading-trailing-",
+        "my-proj.my_ds.table 01",
+        "my-proj.my_ds.étudiant-01",
+        "my-proj.my_ds.ग्राहक",
+        "my-proj.my_ds.00_お客様",
+        "my-proj.my_ds.orders$20260101",
+        "my-proj.my_ds.orders$__NULL__",
+        "my-proj.my_ds.orders$__UNPARTITIONED__",
+        "my-proj.my_ds.orders$-100",
+        "s3ns:my-project.my_ds.orders",
+        "u-s3p:my-proj.my_ds.orders",
+        "123456789012.my_ds.orders",
+    ],
+)
+def test_build_bq_configuration_allows_valid_destination_table(
+    valid_dest: str,
+) -> None:
+    """Accepts valid GCP project, dataset, and BigQuery table IDs."""
+    project_id, dataset_id, table_id = valid_dest.split(".")
+
+    cfg = runtime_kwargs.build_bq_configuration(
+        "SELECT 1", None, None, valid_dest
+    )
+
+    assert cfg["query"]["destinationTable"] == {
+        "projectId": project_id,
+        "datasetId": dataset_id,
+        "tableId": table_id,
+    }
+
+
+@pytest.mark.parametrize(
+    "unclosed_dest",
+    [
+        "my-proj.my_ds.{{ unclosed.extra",
+        "my-proj.my_ds.{{ unclosed",
+        "my-proj.{% if params.prod.x",
+        "{# unclosed.my_ds.orders",
+    ],
+)
+def test_build_bq_configuration_rejects_unclosed_jinja_destination_table(
+    unclosed_dest: str,
+) -> None:
+    """Rejects unclosed Jinja blocks in destinationTable."""
+    with pytest.raises(ValueError, match="Unclosed Jinja template"):
+        runtime_kwargs.build_bq_configuration(
+            "SELECT 1", None, None, unclosed_dest
+        )
+
+
+@pytest.mark.parametrize(
+    "dataset_expr",
+    [
+        "{{ ds_nodash }}",
+        "{{ dag_run.conf.dataset }}",
+        "{% if params.prod %}prod_ds{% else %}dev_ds{% endif %}",
+        "{% if ds %}prod_ds{% else %}dev_ds{% endif %}",
+        "{# target.dataset #}analytics_ds",
+        "{%- if params.prod -%}prod_ds{%- else -%}dev_ds{%- endif -%}",
+    ],
+)
+def test_build_bq_configuration_defers_jinja_destination_part(
+    dataset_expr: str,
+) -> None:
+    """Defers validation for destinationTable parts containing Jinja."""
+    destination_table = f"my-proj.{dataset_expr}.orders"
+
+    cfg = runtime_kwargs.build_bq_configuration(
+        "SELECT 1", None, None, destination_table
+    )
+
+    assert cfg["query"]["destinationTable"] == {
+        "projectId": "my-proj",
+        "datasetId": dataset_expr,
+        "tableId": "orders",
+    }

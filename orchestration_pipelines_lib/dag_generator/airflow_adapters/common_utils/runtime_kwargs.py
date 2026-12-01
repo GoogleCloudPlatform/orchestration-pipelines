@@ -41,12 +41,15 @@ from orchestration_pipelines_lib.utils.duration_utils import (
     duration_to_timedelta,
 )
 from orchestration_pipelines_lib.utils.runtime_resolver import (
+    BQ_DEST_PART_NAMES,
+    JINJA_BLOCK_DELIMITERS,
     TASK_ROLE_CREATE_CLUSTER,
     TASK_ROLE_DELETE_CLUSTER,
     TASK_ROLE_DTS_SENSOR,
     extract_bq_query_params,
     filter_airflow_task_params,
     merge_rendered,
+    validate_bq_destination_table_dict,
 )
 
 from . import dataproc_utils, gcs_utils
@@ -202,6 +205,43 @@ def build_dbt_op_kwargs(
     return op_kwargs
 
 
+def _split_destination_table(destination_table: str) -> list[str]:
+    """Splits ``project.dataset.table`` on dots outside Jinja blocks."""
+    parts: list[str] = []
+    start = 0
+    idx = 0
+    length = len(destination_table)
+
+    while idx < length:
+        delim = next(
+            (
+                pair
+                for pair in JINJA_BLOCK_DELIMITERS
+                if destination_table.startswith(pair[0], idx)
+            ),
+            None,
+        )
+        if delim is not None:
+            open_tok, close_tok = delim
+            end = destination_table.find(close_tok, idx + len(open_tok))
+
+            if end == -1:
+                raise ValueError("Unclosed Jinja template in destinationTable.")
+
+            idx = end + len(close_tok)
+            continue
+
+        if destination_table[idx] == ".":
+            parts.append(destination_table[start:idx])
+            start = idx + 1
+
+        idx += 1
+
+    parts.append(destination_table[start:])
+
+    return parts
+
+
 def build_bq_configuration(
     query: str | None,
     labels: Mapping[str, str] | None,
@@ -231,16 +271,16 @@ def build_bq_configuration(
         configuration["query"]["writeDisposition"] = "WRITE_TRUNCATE"
         configuration["query"]["createDisposition"] = "CREATE_IF_NEEDED"
     if destination_table:
-        parts = destination_table.split(".")
+        parts = _split_destination_table(destination_table)
         if len(parts) != 3 or not all(parts):
             raise ValueError(
                 "destinationTable should be in format 'project.dataset.table'"
             )
-        configuration["query"]["destinationTable"] = {
-            "projectId": parts[0],
-            "datasetId": parts[1],
-            "tableId": parts[2],
-        }
+
+        dest = dict(zip(BQ_DEST_PART_NAMES, parts))
+        validate_bq_destination_table_dict(dest, allow_jinja=True)
+        configuration["query"]["destinationTable"] = dest
+
     return configuration
 
 
