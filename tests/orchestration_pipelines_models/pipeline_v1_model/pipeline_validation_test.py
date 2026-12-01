@@ -31,6 +31,7 @@ from google.protobuf import struct_pb2
 
 from orchestration_pipelines_models.pipeline_v1_model.pipeline_validation import (
     PipelineValidator,
+    parse_indexed_segment,
 )
 from orchestration_pipelines_models.pipeline_v1_model.protos.orchestration_pipeline_pb2 import (
     Action,
@@ -1595,6 +1596,37 @@ def test_dbt_knowledge_catalog_invalid_storage_uri_fails(
         ValueError,
         match=r"Error for field 'actions\[2\]\.pipeline\.framework\.dbt\.knowledge_catalog\.storage_uri'",
     ):
+        PipelineValidator.validate(base_pipeline)
+
+
+@pytest.mark.parametrize(
+    ("value", "pattern"),
+    [
+        ("safe_name\n", r"^[a-zA-Z0-9_-]+$"),
+        ("safe.action\n", r"^[a-zA-Z0-9_.-]+$"),
+        ("gs://bucket/path\n", r"^gs://.+$"),
+        ("build\n", r"^(build|run|test)$"),
+    ],
+)
+def test_validate_string_regex_rejects_trailing_newline(
+    value: str,
+    pattern: str,
+) -> None:
+    """Ensures fullmatch closes trailing-newline bypasses on anchored regexes."""
+    with pytest.raises(ValueError, match="does not match regex pattern"):
+        PipelineValidator._validate_string_regex(value, pattern, "test.field")
+
+
+def test_validate_parameter_name_and_indexed_segment_reject_trailing_newline(
+    base_pipeline: OrchestrationPipeline,
+) -> None:
+    """Ensures parameter names and indexed segments reject trailing newlines."""
+    param = base_pipeline.parameters["safe_param\n"]
+    param.type = Parameter.Type.string
+    param.default_value.string_value = "ok"
+
+    assert parse_indexed_segment("items[0]\n") is None
+    with pytest.raises(ValueError, match="invalid parameter name"):
         PipelineValidator.validate(base_pipeline)
 
 

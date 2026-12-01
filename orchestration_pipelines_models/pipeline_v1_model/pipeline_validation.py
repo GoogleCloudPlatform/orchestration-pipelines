@@ -55,7 +55,7 @@ _DBT_NO_FULL_REFRESH_COMMANDS = frozenset(
 
 def parse_indexed_segment(segment: str) -> tuple[str, list[int]] | None:
     """Parses `'field[0]'` or `'matrix[0][1]'` into `(name, [indices])`."""
-    if not (match := _INDEXED_SEGMENT_RE.match(segment)):
+    if not (match := _INDEXED_SEGMENT_RE.fullmatch(segment)):
         return None
     indices = [int(idx) for idx in match.group(2)[1:-1].split("][")]
     return match.group(1), indices
@@ -440,7 +440,7 @@ class PipelineValidator:
     @staticmethod
     def _validate_string_regex(value: str, pattern: str, path: str):
         """Validates that a string matches given regex pattern."""
-        if not re.match(pattern, value):
+        if not re.fullmatch(pattern, value):
             raise ValueError(
                 f"Error for field '{path}': value '{value}' does not match "
                 f"regex pattern '{pattern}'."
@@ -774,7 +774,7 @@ class PipelineValidator:
         """Validates top-level pipeline parameter names and default types."""
         for name, param in pipeline.parameters.items():
             prefix = f"parameters['{name}']"
-            if not _PARAM_NAME_RE.match(name):
+            if not _PARAM_NAME_RE.fullmatch(name):
                 raise ValueError(
                     f"Error for field '{prefix}': invalid parameter name "
                     f"'{name}'."
