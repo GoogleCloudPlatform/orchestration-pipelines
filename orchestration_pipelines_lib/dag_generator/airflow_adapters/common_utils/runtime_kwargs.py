@@ -41,14 +41,16 @@ from orchestration_pipelines_lib.utils.duration_utils import (
     duration_to_timedelta,
 )
 from orchestration_pipelines_lib.utils.runtime_resolver import (
-    BQ_DEST_PART_NAMES,
-    JINJA_BLOCK_DELIMITERS,
     TASK_ROLE_CREATE_CLUSTER,
     TASK_ROLE_DELETE_CLUSTER,
     TASK_ROLE_DTS_SENSOR,
-    extract_bq_query_params,
     filter_airflow_task_params,
     merge_rendered,
+)
+from orchestration_pipelines_lib.utils.sql_validator import (
+    BQ_DEST_PART_NAMES,
+    JINJA_BLOCK_DELIMITERS,
+    extract_bq_query_params,
     validate_bq_destination_table_dict,
 )
 

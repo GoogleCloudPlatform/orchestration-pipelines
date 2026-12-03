@@ -25,6 +25,10 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 from airflow.models import DAG
 
+from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils import (  # noqa: E501
+    action_handler_registry,
+    dag_utils,
+)
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.retry_resolver import (
     AIRFLOW_3_RETRY_SUPPORTED,
 )
@@ -79,6 +83,9 @@ from orchestration_pipelines_lib.internal_models.actions import (
     ResourceProfile,
     RetryPolicyModel,
 )
+from orchestration_pipelines_lib.internal_models.converters import (
+    v1_model_converter,
+)
 from orchestration_pipelines_lib.internal_models.pipeline import (
     CloudDefaultsModel,
     DefaultsModel,
@@ -87,8 +94,12 @@ from orchestration_pipelines_lib.internal_models.pipeline import (
     RunnerType,
 )
 from orchestration_pipelines_lib.scripts.dbt_wrapper import invoke_dbt
+from orchestration_pipelines_lib.utils import file_manager, runtime_resolver
 from orchestration_pipelines_lib.utils.runtime_resolver import (
     RuntimeResolutionMixin,
+)
+from orchestration_pipelines_models.pipeline_v1_model import (
+    orchestration_pipeline_builder,
 )
 from tests.conftest import IS_AIRFLOW_2
 
@@ -2038,12 +2049,15 @@ def test_create_bq_operation_task_interpolates_params_in_sql_file_at_runtime(
 
 
 def test_create_bq_operation_task_interpolates_inline_query_single_pass(
-    bq_operation_action, pipeline, sample_dag
-):
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
     """Tests inline `${param}` interpolation runs single-pass in pre_execute."""
     raw_query = (
         "CREATE TABLE IF NOT EXISTS "
-        "`${my-project}.${dataset}.${a}_{{ dataset }}` (id INT64)"
+        "`${my-project}.${dataset}.orders_{{ dataset }}` "
+        "AS SELECT * FROM src WHERE note = '${a}'"
     )
     action = replace(
         bq_operation_action,
@@ -2063,9 +2077,11 @@ def test_create_bq_operation_task_interpolates_inline_query_single_pass(
     assert "createDisposition" not in task.configuration["query"]
 
     task.pre_execute({})
+
     assert task.configuration["query"]["query"] == (
         "CREATE TABLE IF NOT EXISTS "
-        "`prod-proj.raw_ds.${b}_{{ dataset }}` (id INT64)"
+        "`prod-proj.raw_ds.orders_{{ dataset }}` "
+        "AS SELECT * FROM src WHERE note = '${b}'"
     )
 
 
@@ -2446,6 +2462,164 @@ def test_bq_operator_allows_templated_scoped_and_numeric_project(
         "datasetId": "my_ds",
         "tableId": "orders",
     }
+
+
+_MALICIOUS_BQ_SQL_PARAM_CASES: tuple[tuple[str, str], ...] = (
+    ("SELECT * FROM `my-proj.my_ds.${p}`", "orders`; DROP TABLE x"),
+    ("SELECT * FROM `my-proj.my_ds.${p}`", "orders\n"),
+    ("SELECT * FROM `my-proj.my_ds.${p}`", ""),
+    ("SELECT * FROM `${p}`", ""),
+    ("SELECT * FROM `my-proj.my_ds.${p}`", "${b}"),
+    ("SELECT * FROM `my-proj.my_ds.${p}`", "orders$bad"),
+    ("SELECT * FROM `p.d.t` WHERE note = '${p}'", "'; DROP TABLE x; --"),
+    ('SELECT * FROM `p.d.t` WHERE note = "${p}"', 'a"b'),
+    ("SELECT * FROM `p.d.t` WHERE note = '${p}'", "a\\b"),
+    ("SELECT * FROM `p.d.t` WHERE note = '${p}'", "a\nb"),
+    ("SELECT * FROM `p.d.t` WHERE id = ${p}", "1 OR 1=1"),
+    ("SELECT * FROM `p.d.t` WHERE id = ${p}", "1; DROP TABLE x"),
+    ("SELECT * FROM `p.d.t` WHERE id = ${p}", ""),
+    ("SELECT * FROM `p.d.t` WHERE id = ${p}", "1--comment"),
+)
+
+
+@pytest.mark.parametrize(
+    ("query", "param_val"),
+    _MALICIOUS_BQ_SQL_PARAM_CASES,
+)
+def test_bq_operator_rejects_malicious_jinja_sql_params_at_pre_execute(
+    query: str,
+    param_val: str,
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Rejects unsafe Jinja-rendered `${p}` values in pre_execute()."""
+    action = replace(
+        bq_operation_action,
+        query=query,
+        params={"p": "{{ dag_run.conf.p }}"},
+    )
+    task = create_bq_operation_task(action, pipeline, dag=sample_dag)
+    context = {
+        "dag_run": types.SimpleNamespace(conf={"p": param_val}),
+        "params": {},
+    }
+    task.render_template_fields(context)
+
+    with pytest.raises(ValueError):
+        task.pre_execute(context)
+
+
+def test_bq_operator_allows_valid_jinja_sql_params_and_native_uval(
+    bq_operation_action: BqOperationActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Allows safe Jinja `${param}` values, comments, and native @uval."""
+    raw_query = (
+        "-- ${uval}\n"
+        "SELECT @uval FROM `${proj}.${ds}.${tbl}` "
+        "WHERE id = ${limit} AND tag = '${tag}' AND uri = '${uri}'"
+    )
+    action = replace(
+        bq_operation_action,
+        query=raw_query,
+        params={
+            "proj": "{{ params.proj }}",
+            "ds": "{{ params.ds }}",
+            "tbl": "{{ params.tbl }}",
+            "limit": "{{ params.limit }}",
+            "tag": "{{ params.tag }}",
+            "uri": "{{ params.uri }}",
+            "uval": "{{ dag_run.conf.uval }}",
+        },
+    )
+    task = create_bq_operation_task(action, pipeline, dag=sample_dag)
+    context = {
+        "dag_run": types.SimpleNamespace(
+            conf={"uval": "'; DROP TABLE users; --"}
+        ),
+        "params": {
+            "proj": "s3ns:my-proj",
+            "ds": "analytics_prod",
+            "tbl": "orders$20261203",
+            "limit": "42",
+            "tag": "Dummy Name 2",
+            "uri": "gs://my-bucket/exports/2026-12-07/*.parquet",
+        },
+    }
+
+    task.render_template_fields(context)
+    task.pre_execute(context)
+
+    assert task.configuration["query"]["query"] == (
+        "-- ${uval}\n"
+        "SELECT @uval FROM `s3ns:my-proj.analytics_prod.orders$20261203` "
+        "WHERE id = 42 AND tag = 'Dummy Name 2' "
+        "AND uri = 'gs://my-bucket/exports/2026-12-07/*.parquet'"
+    )
+    assert task.configuration["query"]["queryParameters"][-1] == {
+        "name": "uval",
+        "parameterType": {"type": "STRING"},
+        "parameterValue": {"value": "'; DROP TABLE users; --"},
+    }
+
+
+@pytest.mark.parametrize(
+    ("query", "param_val"),
+    _MALICIOUS_BQ_SQL_PARAM_CASES,
+)
+def test_bq_operator_rejects_malicious_dynamic_binding_sql_params_at_pre_execute(
+    query: str,
+    param_val: str,
+    sample_dag: DAG,
+) -> None:
+    """Rejects unsafe CEL dynamic-binding `${p}` values in pre_execute()."""
+    spec = {
+        "modelVersion": "1.0",
+        "pipelineId": "bq-dyn-hardening-test",
+        "owner": "test-owner",
+        "runner": "airflow",
+        "defaults": {"projectId": "p", "location": "US"},
+        "parameters": {"p": {"type": "string", "default": "safe"}},
+        "actions": [
+            {
+                "sql": {
+                    "name": "bq_dyn_sql",
+                    "query": {"inline": query},
+                    "params": {"p": "${parameters.p}"},
+                    "engine": {"bigquery": {"location": "US"}},
+                }
+            }
+        ],
+    }
+    proto = orchestration_pipeline_builder.OrchestrationPipelineBuilder.build(
+        spec
+    )
+    internal_pipeline = v1_model_converter.ConverterV1ToInternal(
+        file_manager.FileManager(gcs_client=MagicMock(), data_root=".")
+    ).convert_to_internal_model(proto)
+    action = internal_pipeline.actions[0]
+    assert isinstance(action, BqOperationActionModel)
+    task = create_bq_operation_task(action, internal_pipeline, dag=sample_dag)
+    dag_utils._attach_runtime_metadata(
+        task,
+        action,
+        runtime_resolver.build_runtime_pipeline_context(internal_pipeline),
+    )
+    runtime_resolver.register_operator_kwargs_builder(
+        action_handler_registry.build_runtime_operator_kwargs
+    )
+    context = {
+        "dag": sample_dag,
+        "dag_run": types.SimpleNamespace(
+            run_id="run_2026_01", conf={"p": param_val}
+        ),
+        "params": {},
+    }
+
+    with pytest.raises(ValueError):
+        task.pre_execute(context)
 
 
 @pytest.fixture

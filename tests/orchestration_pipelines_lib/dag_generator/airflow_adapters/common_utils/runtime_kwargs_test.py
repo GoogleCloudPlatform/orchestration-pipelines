@@ -32,7 +32,7 @@ from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils imp
     gcs_utils,
     runtime_kwargs,
 )
-from orchestration_pipelines_lib.utils import file_manager, runtime_resolver
+from orchestration_pipelines_lib.utils import file_manager, sql_validator
 from tests.conftest import IS_AIRFLOW_2
 
 if IS_AIRFLOW_2:
@@ -653,15 +653,15 @@ def test_runtime_kwargs_helpers_edge_cases():
     assert runtime_kwargs.ai_kwargs(unknown_ai, None, kwargs_context) == {}  # type: ignore[arg-type]
 
     # interpolate_bq_query_params no-op, falsy/non-mapping values, non-mutation, and DDL
-    assert runtime_resolver.interpolate_bq_query_params(None) is None
+    assert sql_validator.interpolate_bq_query_params(None) is None
     no_placeholder_cfg = {"query": {"query": "SELECT 1"}}
     assert (
-        runtime_resolver.interpolate_bq_query_params(no_placeholder_cfg)
+        sql_validator.interpolate_bq_query_params(no_placeholder_cfg)
         is no_placeholder_cfg
     )
     no_params_cfg = {"query": {"query": "SELECT `${tbl}`"}}
     assert (
-        runtime_resolver.interpolate_bq_query_params(no_params_cfg)
+        sql_validator.interpolate_bq_query_params(no_params_cfg)
         is no_params_cfg
     )
     unmatched_cfg = {
@@ -673,16 +673,19 @@ def test_runtime_kwargs_helpers_edge_cases():
         }
     }
     assert (
-        runtime_resolver.interpolate_bq_query_params(unmatched_cfg)
+        sql_validator.interpolate_bq_query_params(unmatched_cfg)
         is unmatched_cfg
     )
     mixed_cfg = {
         "query": {
-            "query": "${stmt} `${keep}` `${bad}` `${zero}` `${flag}` `${empty}`",
+            "query": (
+                "${stmt} TABLE `${keep}` `${bad}` "
+                "`tbl_${zero}` `tbl_${flag}` `tbl_${empty}`"
+            ),
             "writeDisposition": "WRITE_TRUNCATE",
             "createDisposition": "CREATE_IF_NEEDED",
             "queryParameters": [
-                {"name": "stmt", "parameterValue": {"value": "create table"}},
+                {"name": "stmt", "parameterValue": {"value": "create"}},
                 {"name": "keep", "parameterValue": None},
                 {"name": "bad", "parameterValue": "invalid"},
                 {"name": "zero", "parameterValue": {"value": 0}},
@@ -691,15 +694,16 @@ def test_runtime_kwargs_helpers_edge_cases():
             ],
         }
     }
-    updated_cfg = runtime_resolver.interpolate_bq_query_params(mixed_cfg)
+    updated_cfg = sql_validator.interpolate_bq_query_params(mixed_cfg)
     assert updated_cfg is not mixed_cfg
     assert (
         mixed_cfg["query"]["query"]
-        == "${stmt} `${keep}` `${bad}` `${zero}` `${flag}` `${empty}`"
+        == "${stmt} TABLE `${keep}` `${bad}` "
+        "`tbl_${zero}` `tbl_${flag}` `tbl_${empty}`"
     )
     assert (
         updated_cfg["query"]["query"]
-        == "create table `${keep}` `${bad}` `0` `False` ``"
+        == "create TABLE `${keep}` `${bad}` `tbl_0` `tbl_False` `tbl_`"
     )
     assert "writeDisposition" not in updated_cfg["query"]
     assert "createDisposition" not in updated_cfg["query"]

@@ -22,8 +22,6 @@ import datetime
 import itertools
 import json
 import logging
-import re
-import unicodedata
 from collections.abc import Callable, Iterable, Mapping
 from enum import StrEnum
 from typing import Any
@@ -55,6 +53,10 @@ from orchestration_pipelines_lib.utils.metrics import (
     ActionExecutionEngine,
     ActionExecutionType,
 )
+from orchestration_pipelines_lib.utils.sql_validator import (
+    interpolate_bq_query_params,
+    validate_bq_destination_table_dict,
+)
 from orchestration_pipelines_models.pipeline_v1_model.pipeline_validation import (
     PipelineValidator,
 )
@@ -76,21 +78,6 @@ except ImportError:  # pragma: no cover
         AirflowSkipException,
         TaskDeferred,
     )
-
-BQ_DEST_PART_NAMES = ("projectId", "datasetId", "tableId")
-JINJA_BLOCK_DELIMITERS = (("{{", "}}"), ("{%", "%}"), ("{#", "#}"))
-_JINJA_OPEN_TOKENS = tuple(open_tok for open_tok, _ in JINJA_BLOCK_DELIMITERS)
-
-_SQL_PARAM_RE = re.compile(r"\$\{([a-zA-Z0-9_-]+)\}")
-_MAX_BQ_IDENTIFIER_LENGTH = 1024
-_BQ_PROJECT_ID_RE = re.compile(
-    r"(?:[a-z0-9](?:[a-z0-9.-]{0,126}[a-z0-9])?:)?"
-    r"[a-z][a-z0-9-]{4,28}[a-z0-9]|[0-9]{1,20}"
-)
-_BQ_DATASET_ID_RE = re.compile(r"[a-zA-Z0-9_]+")
-_BQ_PARTITION_DECORATOR_RE = re.compile(r"-?[0-9]+|__NULL__|__UNPARTITIONED__")
-_BQ_TABLE_UNICODE_PREFIXES = ("L", "M", "N")
-_BQ_TABLE_UNICODE_CATEGORIES = frozenset({"Pc", "Pd", "Zs"})
 
 _NON_FAILURE_SIGNAL_NAMES = frozenset(
     {
@@ -812,110 +799,6 @@ def _push_failure_output(operator: Any, context: Any) -> None:
             getattr(operator, "task_id", ""),
             push_err,
         )
-
-
-def _is_valid_bq_project_id(value: str) -> bool:
-    """Checks whether ``value`` matches GCP project ID syntax."""
-    return bool(_BQ_PROJECT_ID_RE.fullmatch(value))
-
-
-def _is_valid_bq_dataset_id(value: str) -> bool:
-    """Checks whether ``value`` matches BigQuery dataset ID syntax."""
-    return len(value) <= _MAX_BQ_IDENTIFIER_LENGTH and bool(
-        _BQ_DATASET_ID_RE.fullmatch(value)
-    )
-
-
-def _is_valid_bq_table_id(value: str) -> bool:
-    """Checks whether ``value`` matches BigQuery table ID and partition syntax."""
-    if not value or len(value.encode("utf-8")) > _MAX_BQ_IDENTIFIER_LENGTH:
-        return False
-    base_name, sep, decorator = value.partition("$")
-    if sep and not _BQ_PARTITION_DECORATOR_RE.fullmatch(decorator):
-        return False
-    if not base_name or not base_name.strip():
-        return False
-    return all(
-        (cat := unicodedata.category(ch))[0] in _BQ_TABLE_UNICODE_PREFIXES
-        or cat in _BQ_TABLE_UNICODE_CATEGORIES
-        for ch in base_name
-    )
-
-
-_BQ_DEST_PART_VALIDATORS: Mapping[str, Callable[[str], bool]] = {
-    "projectId": _is_valid_bq_project_id,
-    "datasetId": _is_valid_bq_dataset_id,
-    "tableId": _is_valid_bq_table_id,
-}
-
-
-def _validate_bq_destination_part(name: str, value: Any) -> None:
-    """Validates a single BigQuery ``destinationTable`` segment."""
-    validator = _BQ_DEST_PART_VALIDATORS[name]
-    if not isinstance(value, str) or not validator(value):
-        raise ValueError(
-            f"Invalid BigQuery destinationTable part '{name}': {value!r}."
-        )
-
-
-def validate_bq_destination_table_dict(
-    dest: Mapping[str, Any], *, allow_jinja: bool = False
-) -> None:
-    """Validates BigQuery ``destinationTable`` mapping parts."""
-    for name in BQ_DEST_PART_NAMES:
-        value = dest.get(name)
-        if (
-            allow_jinja
-            and isinstance(value, str)
-            and any(tok in value for tok in _JINJA_OPEN_TOKENS)
-        ):
-            continue
-        _validate_bq_destination_part(name, value)
-
-
-def extract_bq_query_params(
-    query_config: Mapping[str, Any],
-) -> dict[str, Any]:
-    """Extracts BigQuery query parameter values keyed by parameter name."""
-    return {
-        item["name"]: (
-            pv.get("value")
-            if isinstance(pv := item.get("parameterValue"), Mapping)
-            else None
-        )
-        for item in (query_config.get("queryParameters") or ())
-        if isinstance(item, Mapping) and isinstance(item.get("name"), str)
-    }
-
-
-def interpolate_bq_query_params(configuration: Any) -> Any:
-    """Returns `configuration` with `${key}` placeholders replaced in SQL."""
-    query_config = (
-        configuration.get("query")
-        if isinstance(configuration, Mapping)
-        else None
-    )
-    if not isinstance(query_config, Mapping):
-        return configuration
-    query = query_config.get("query")
-    if not isinstance(query, str) or "${" not in query:
-        return configuration
-    params = extract_bq_query_params(query_config)
-    if not params:
-        return configuration
-
-    def _replace_placeholder(match: re.Match[str]) -> str:
-        value = params.get(match.group(1))
-        return str(value) if value is not None else match.group(0)
-
-    rendered = _SQL_PARAM_RE.sub(_replace_placeholder, query)
-    if rendered == query:
-        return configuration
-    new_query_config = {**query_config, "query": rendered}
-    if rendered.strip().upper().startswith("CREATE"):
-        new_query_config.pop("writeDisposition", None)
-        new_query_config.pop("createDisposition", None)
-    return {**configuration, "query": new_query_config}
 
 
 class RuntimeResolutionMixin:

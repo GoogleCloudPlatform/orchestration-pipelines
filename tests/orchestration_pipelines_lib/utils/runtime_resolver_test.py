@@ -39,6 +39,7 @@ from orchestration_pipelines_lib.utils import (
     dict_utils,
     file_manager,
     runtime_resolver,
+    sql_validator,
     versioned_file_manager,
 )
 from orchestration_pipelines_lib.utils.runtime_resolver import (
@@ -923,7 +924,7 @@ def test_validate_bq_destination_table_dict_rejects_invalid_parts(
 ) -> None:
     """Rejects non-string, missing, or unrendered Jinja parts by default."""
     with pytest.raises(ValueError, match=bad_part):
-        runtime_resolver.validate_bq_destination_table_dict(dest)
+        sql_validator.validate_bq_destination_table_dict(dest)
 
 
 @pytest.mark.parametrize(
@@ -946,7 +947,7 @@ def test_validate_bq_destination_table_dict_allows_jinja_when_enabled(
     dest: dict[str, Any],
 ) -> None:
     """Defers validation for Jinja parts when allow_jinja is True."""
-    runtime_resolver.validate_bq_destination_table_dict(dest, allow_jinja=True)
+    sql_validator.validate_bq_destination_table_dict(dest, allow_jinja=True)
 
 
 @pytest.mark.parametrize(
@@ -984,9 +985,7 @@ def test_validate_bq_dest_dict_rejects_invalid_static_with_jinja(
 ) -> None:
     """Rejects invalid static parts even when another part uses Jinja."""
     with pytest.raises(ValueError, match=bad_part):
-        runtime_resolver.validate_bq_destination_table_dict(
-            dest, allow_jinja=True
-        )
+        sql_validator.validate_bq_destination_table_dict(dest, allow_jinja=True)
 
 
 @pytest.mark.parametrize(
@@ -1008,4 +1007,4 @@ def test_validate_bq_dest_dict_allows_scoped_and_numeric_projects(
         "tableId": "orders",
     }
 
-    runtime_resolver.validate_bq_destination_table_dict(dest)
+    sql_validator.validate_bq_destination_table_dict(dest)
