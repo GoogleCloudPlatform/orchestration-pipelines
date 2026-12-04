@@ -17,10 +17,11 @@ from __future__ import annotations
 
 import dataclasses
 import re
-from collections.abc import Iterable, Iterator
-from typing import Any
+from collections.abc import Iterable, Iterator, Mapping
+from typing import Any, Self, cast
 
 from google.protobuf.descriptor import (
+    Descriptor,
     EnumDescriptor,
     EnumValueDescriptor,
     FieldDescriptor,
@@ -30,6 +31,7 @@ from packaging.version import InvalidVersion, Version
 
 from orchestration_pipelines_models.pipeline_v1_model.pipeline_validation import (
     PipelineValidator,
+    parse_indexed_segment,
 )
 from orchestration_pipelines_models.pipeline_v1_model.protos import (
     validation_pb2,
@@ -101,12 +103,26 @@ def _is_traversable_field(field: FieldDescriptor) -> bool:
     )
 
 
-def _get_map_value_field(field: FieldDescriptor) -> FieldDescriptor | None:
-    """Returns the value descriptor for a protobuf map field, or None."""
+def _get_map_entry_fields(
+    field: FieldDescriptor,
+) -> tuple[FieldDescriptor, FieldDescriptor] | None:
+    """Returns (key, value) descriptors for a map field, or None."""
     if not PipelineValidator.is_map_field(field) or field.message_type is None:
         return None
 
-    return field.message_type.fields_by_name.get("value")
+    fields = field.message_type.fields_by_name
+    key_field = fields.get("key")
+    value_field = fields.get("value")
+    if key_field is None or value_field is None:
+        return None
+
+    return key_field, value_field
+
+
+def _get_map_value_field(field: FieldDescriptor) -> FieldDescriptor | None:
+    """Returns the value descriptor for a protobuf map field, or None."""
+    map_entry = _get_map_entry_fields(field)
+    return map_entry[1] if map_entry is not None else None
 
 
 def _is_list_field(field: FieldDescriptor) -> bool:
@@ -116,12 +132,38 @@ def _is_list_field(field: FieldDescriptor) -> bool:
     ) and not PipelineValidator.is_map_field(field)
 
 
+def _is_string_field(field: FieldDescriptor) -> bool:
+    """Returns True if field has protobuf string type."""
+    return field.type == FieldDescriptor.TYPE_STRING
+
+
+def _get_message_type(field: FieldDescriptor) -> Descriptor | None:
+    """Returns the message Descriptor if field is a message field, else None."""
+    if field.type != FieldDescriptor.TYPE_MESSAGE:
+        return None
+
+    return field.message_type
+
+
+def _is_dynamic_bindings_field(field: FieldDescriptor) -> bool:
+    """Returns True if field is a map<string, string> dynamic_bindings map."""
+    if field.name != "dynamic_bindings":
+        return False
+
+    map_entry = _get_map_entry_fields(field)
+    if map_entry is None:
+        return False
+
+    key_field, value_field = map_entry
+    return _is_string_field(key_field) and _is_string_field(value_field)
+
+
 def _join_field_path(prefix: str, field_name: str) -> str:
     """Appends a child field segment (e.g., 'parent.child')."""
     return f"{prefix}.{field_name}" if prefix else field_name
 
 
-def _with_map_key(path: str, key: Any) -> str:
+def _with_map_key(path: str, key: str | int | bool) -> str:
     """Appends a map key selector (e.g., "map_field['key']")."""
     return f"{path}[{key!r}]"
 
@@ -311,6 +353,121 @@ class SupportRules:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class _BindingSegment:
+    """Resolved field descriptor and optional list index for a binding step."""
+
+    field: FieldDescriptor
+    list_index: int | None = None
+
+    @classmethod
+    def parse(cls, descriptor: Descriptor, raw_segment: str) -> Self | None:
+        """Resolves a raw path segment against descriptor, or returns None."""
+        indexed = parse_indexed_segment(raw_segment)
+        if indexed is None:
+            field = PipelineValidator.find_field(descriptor, raw_segment)
+            return cls(field=field) if field is not None else None
+
+        name, indices = indexed
+        if len(indices) != 1:
+            return None
+
+        field = PipelineValidator.find_field(descriptor, name)
+        if (
+            field is None
+            or _get_message_type(field) is None
+            or not _is_list_field(field)
+        ):
+            return None
+
+        return cls(field=field, list_index=indices[0])
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _BindingTarget:
+    """Next descriptor state during dynamic_bindings path traversal."""
+
+    descriptor: Descriptor
+    prefix: str
+    expects_map_key: bool = False
+
+
+def _next_target_after_field(
+    segment: _BindingSegment,
+    field_path: str,
+) -> _BindingTarget | None:
+    """Resolves the next traversal target after a matched field."""
+    field = segment.field
+    map_entry = _get_map_entry_fields(field)
+    if map_entry is not None:
+        key_field, value_field = map_entry
+        # Only string-keyed maps format keys identically to static traversal.
+        value_message_type = _get_message_type(value_field)
+        if not _is_string_field(key_field) or value_message_type is None:
+            return None
+
+        return _BindingTarget(
+            value_message_type, field_path, expects_map_key=True
+        )
+
+    message_type = _get_message_type(field)
+    if message_type is None:
+        return None
+
+    if not PipelineValidator.is_field_repeated(field):
+        return _BindingTarget(message_type, field_path)
+
+    if segment.list_index is None:
+        return None
+
+    return _BindingTarget(
+        message_type, _with_list_index(field_path, segment.list_index)
+    )
+
+
+def _iter_binding_steps(
+    descriptor: Descriptor,
+    raw_path: str,
+    path_prefix: str,
+) -> Iterator[tuple[FieldDescriptor, str]]:
+    """Yields valid (field, field_path) steps up to the first stop boundary.
+
+    Unlike PipelineValidator.resolve_binding_target, this walker stops quietly
+    on malformed segments, walks valid paths from the given message (including
+    root actions.* on unvalidated protos), and descends into
+    map<string, Message> entries to inspect nested message fields.
+    """
+    if not raw_path:
+        return
+
+    target: _BindingTarget | None = _BindingTarget(descriptor, path_prefix)
+
+    for raw_segment in raw_path.split("."):
+        if target is None:
+            return
+
+        if target.expects_map_key:
+            # Map keys are consumed as a single dot-free segment.
+            if not raw_segment:
+                return
+
+            prefix = _with_map_key(target.prefix, raw_segment)
+            target = _BindingTarget(target.descriptor, prefix)
+            continue
+
+        if target.descriptor.full_name in SKIPPED_MESSAGE_TYPES:
+            return
+
+        segment = _BindingSegment.parse(target.descriptor, raw_segment)
+        if segment is None:
+            return
+
+        field_path = _join_field_path(target.prefix, segment.field.name)
+        yield segment.field, field_path
+
+        target = _next_target_after_field(segment, field_path)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class _FieldCheckResult:
     """Outcome of checking compatibility for a field or enum value.
 
@@ -340,6 +497,7 @@ class _CompatibilityWalker:
         self._runtime_version = runtime_version
         self._parsed_runtime_version = parsed_runtime_version
         self._issues: list[CompatibilityIssue] = []
+        self._reported_paths: set[str] = set()
 
     def walk(self, message: Message) -> list[CompatibilityIssue]:
         """Traverses message from the root and returns collected issues."""
@@ -352,7 +510,7 @@ class _CompatibilityWalker:
         path_prefix: str,
         inherited_runners: tuple[str, ...] | None,
     ) -> None:
-        """Recursively walks populated fields.
+        """Recursively walks populated fields and dynamic bindings.
 
         Capabilities follow strict unsupported-by-default semantics: fields
         without an explicit supported_on annotation inherit their parent path's
@@ -364,15 +522,38 @@ class _CompatibilityWalker:
         if message.DESCRIPTOR.full_name in SKIPPED_MESSAGE_TYPES:
             return
 
+        dynamic_bindings_map: Mapping[str, str] | None = None
         for field, value in message.ListFields():
             field_path = _join_field_path(path_prefix, field.name)
             check = self._check_field(field, field_path, inherited_runners)
             if check.stop_traversal:
                 continue
 
+            # Capture here (after _check_field) so an incompatible
+            # dynamic_bindings field prunes target walks without a second
+            # lookup, while deferring traversal until after ListFields().
+            if _is_dynamic_bindings_field(field):
+                dynamic_bindings_map = value
+                continue
+
             self._walk_field_value(
                 field, value, field_path, check.effective_runners
             )
+
+        if dynamic_bindings_map is None:
+            return
+
+        # Walk dynamic_bindings after ListFields() so static siblings populate
+        # _reported_paths first; pass inherited_runners (not dynamic_bindings'
+        # own rules) so targets remain siblings rather than descendants.
+        # types-protobuf types Message.DESCRIPTOR as a union with the private
+        # upb Descriptor; at runtime it satisfies Descriptor via its metaclass.
+        self._walk_dynamic_bindings(
+            cast(Descriptor, message.DESCRIPTOR),
+            dynamic_bindings_map,
+            path_prefix,
+            inherited_runners,
+        )
 
     def _check_field(
         self,
@@ -416,6 +597,7 @@ class _CompatibilityWalker:
             enum_value=enum_value,
         )
         self._issues.append(issue)
+        self._reported_paths.add(field_path)
 
     def _evaluate_rules(
         self,
@@ -552,6 +734,43 @@ class _CompatibilityWalker:
                 field.enum_type, value, field_path, inherited_runners
             )
 
+    def _walk_dynamic_bindings(
+        self,
+        descriptor: Descriptor,
+        bindings_map: Mapping[str, str],
+        path_prefix: str,
+        inherited_runners: tuple[str, ...] | None,
+    ) -> None:
+        """Walks all dynamic_bindings target paths in deterministic order."""
+        for raw_path in sorted(bindings_map):
+            self._walk_binding_path(
+                descriptor, raw_path, path_prefix, inherited_runners
+            )
+
+    def _walk_binding_path(
+        self,
+        descriptor: Descriptor,
+        raw_path: str,
+        path_prefix: str,
+        inherited_runners: tuple[str, ...] | None,
+    ) -> None:
+        """Evaluates supported_on along each descriptor segment of a binding."""
+        curr_inherited = inherited_runners
+
+        for field, field_path in _iter_binding_steps(
+            descriptor=descriptor,
+            raw_path=raw_path,
+            path_prefix=path_prefix,
+        ):
+            if field_path in self._reported_paths:
+                return
+
+            check = self._check_field(field, field_path, curr_inherited)
+            if check.stop_traversal:
+                return
+
+            curr_inherited = check.effective_runners
+
 
 class RunnerCompatibilityValidator:
     """Validates pipeline fields and enum values against runner compatibility."""
@@ -564,11 +783,14 @@ class RunnerCompatibilityValidator:
     ) -> list[CompatibilityIssue]:
         """Checks whether populated fields and enum values support the target.
 
-        Traverses populated fields and enum values along the parsed instance
-        path using strict unsupported-by-default semantics. Top-level fields
-        without explicit supported_on annotations are treated as unsupported;
-        nested fields inherit support from their nearest annotated ancestor
-        unless narrowed by field or enum value overrides.
+        Traverses populated fields, dynamic_bindings paths, and enum values
+        along the parsed instance path using strict unsupported-by-default
+        semantics. Top-level fields without explicit supported_on annotations
+        are treated as unsupported; nested fields inherit support from their
+        nearest annotated ancestor unless narrowed by field or enum value
+        overrides. Note that dynamic_bindings target paths validate
+        field-level rules only (runtime enum values are not evaluated
+        statically).
 
         Args:
             message: Parsed protobuf message (e.g., OrchestrationPipeline).

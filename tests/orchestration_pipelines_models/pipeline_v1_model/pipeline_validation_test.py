@@ -2078,5 +2078,66 @@ def test_pipeline_action_labels_allows_valid_jinja_and_validates_bound_path(
     PipelineValidator.validate_bound_path(action, "labels.dyn")
 
 
+@pytest.mark.parametrize(
+    ("segment", "expected"),
+    [
+        ("items[0]", ("items", [0])),
+        ("items[01]", ("items", [1])),
+        ("items[999999999]", ("items", [999999999])),
+        ("matrix[0][12]", ("matrix", [0, 12])),
+    ],
+    ids=[
+        "single-index",
+        "leading-zero-normalized",
+        "nine-digit-max",
+        "multi-dim-indices",
+    ],
+)
+def test_parse_indexed_segment_parses_valid_indices(
+    segment: str,
+    expected: tuple[str, list[int]],
+) -> None:
+    """Verifies parse_indexed_segment parses bounded ASCII 1D/ND indices."""
+    result = parse_indexed_segment(segment)
+
+    assert result == expected
+
+
+@pytest.mark.parametrize(
+    "segment",
+    [
+        "items",
+        "",
+        "items[]",
+        "items[-1]",
+        "items[a]",
+        "items[٠]",
+        "items[9999999999]",
+        f"items[{'9' * 4301}]",
+        "items[0]\n",
+        "[0]",
+    ],
+    ids=[
+        "plain-no-brackets",
+        "empty",
+        "empty-brackets",
+        "negative-index",
+        "non-digit-index",
+        "non-ascii-digit",
+        "ten-digit-over-limit",
+        "huge-index-over-int-max-str-digits",
+        "trailing-newline",
+        "missing-field-name",
+    ],
+)
+def test_parse_indexed_segment_rejects_invalid_or_unindexed(
+    segment: str,
+) -> None:
+    """Verifies parse_indexed_segment rejects unindexed or malformed syntax."""
+    result = parse_indexed_segment(segment)
+
+    assert result is None
+
+
 if __name__ == "__main__":
     unittest.main()

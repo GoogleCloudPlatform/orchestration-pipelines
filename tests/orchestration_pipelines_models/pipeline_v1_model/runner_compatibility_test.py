@@ -13,6 +13,7 @@
 # limitations under the License.
 """Unit tests for pipeline runner compatibility rules and validation."""
 
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 import pytest
@@ -22,7 +23,12 @@ from google.protobuf import (
     message_factory,
     struct_pb2,
 )
+from google.protobuf.descriptor import FieldDescriptor
+from google.protobuf.message import Message
 
+from orchestration_pipelines_models.pipeline_v1_model import (
+    orchestration_pipeline_builder,
+)
 from orchestration_pipelines_models.pipeline_v1_model.protos import (
     orchestration_pipeline_pb2,
     validation_pb2,
@@ -32,6 +38,9 @@ from orchestration_pipelines_models.pipeline_v1_model.runner_compatibility impor
     RunnerCompatibilityValidator,
     SupportRule,
     SupportRules,
+    _BindingSegment,
+    _is_dynamic_bindings_field,
+    _iter_binding_steps,
 )
 
 MODE_BATCH = 1
@@ -220,6 +229,23 @@ def synthetic_schema() -> SyntheticSchema:
         fdp_field.TYPE_ENUM,
         value_type_name=".compat_test.ExecutionMode",
     )
+    _add_map_field(
+        parent_a,
+        "dynamic_bindings",
+        9,
+        "DynamicBindingsEntry",
+        fdp_field.TYPE_STRING,
+        fdp_field.TYPE_STRING,
+    )
+    _add_map_field(
+        parent_a,
+        "int_retries",
+        10,
+        "IntRetriesEntry",
+        fdp_field.TYPE_INT32,
+        fdp_field.TYPE_MESSAGE,
+        value_type_name=".compat_test.SharedRetry",
+    )
 
     parent_b = fdp.message_type.add(name="ParentB")
     _add_field(parent_b, "label", 1, fdp_field.TYPE_STRING)
@@ -250,6 +276,15 @@ def synthetic_schema() -> SyntheticSchema:
         5,
         fdp_field.TYPE_ENUM,
         type_name=".compat_test.ExecutionMode",
+    )
+    _add_map_field(
+        parent_b,
+        "dynamic_bindings",
+        6,
+        "DynamicBindingsEntry",
+        fdp_field.TYPE_STRING,
+        fdp_field.TYPE_STRING,
+        supported_on=(("runner_b", ""),),
     )
 
     root = fdp.message_type.add(name="Root")
@@ -285,6 +320,15 @@ def synthetic_schema() -> SyntheticSchema:
         type_name=".compat_test.SharedRetry",
         supported_on=(("airflow", ""), ("runner_b", "")),
     )
+    _add_map_field(
+        root,
+        "dynamic_bindings",
+        5,
+        "DynamicBindingsEntry",
+        fdp_field.TYPE_STRING,
+        fdp_field.TYPE_STRING,
+        supported_on=(("airflow", ""), ("runner_b", "")),
+    )
     _add_field(root, "untagged_field", 6, fdp_field.TYPE_STRING)
     _add_field(
         root,
@@ -299,6 +343,15 @@ def synthetic_schema() -> SyntheticSchema:
         8,
         fdp_field.TYPE_ENUM,
         type_name=".compat_test.ExecutionMode",
+    )
+    _add_field(
+        root,
+        "v3_retries",
+        9,
+        fdp_field.TYPE_MESSAGE,
+        label=fdp_field.LABEL_REPEATED,
+        type_name=".compat_test.SharedRetry",
+        supported_on=(("airflow", "3.0"),),
     )
 
     pool = descriptor_pool.DescriptorPool()
@@ -1709,3 +1762,722 @@ def test_compatibility_issue_str(
     formatted = str(issue)
 
     assert formatted == expected_str
+
+
+def _resolve_msg_cls(
+    synthetic_schema: SyntheticSchema,
+    msg_target: str | type[Message],
+) -> type[Message]:
+    """Resolves a SyntheticSchema attribute name or concrete Message class."""
+    if isinstance(msg_target, str):
+        return getattr(synthetic_schema, msg_target)
+
+    return msg_target
+
+
+@pytest.mark.parametrize(
+    ("msg_target", "field_name", "expected"),
+    [
+        ("parent_a_cls", "dynamic_bindings", True),
+        (orchestration_pipeline_pb2.SqlAction, "params", False),
+    ],
+    ids=[
+        "dynamic-bindings-string-map",
+        "non-dynamic-string-map",
+    ],
+)
+def test_is_dynamic_bindings_field_distinguishes_map_types(
+    synthetic_schema: SyntheticSchema,
+    msg_target: str | type[Message],
+    field_name: str,
+    expected: bool,
+) -> None:
+    """Verifies _is_dynamic_bindings_field matches only dynamic_bindings."""
+    msg_cls = _resolve_msg_cls(synthetic_schema, msg_target)
+    field = msg_cls.DESCRIPTOR.fields_by_name[field_name]
+
+    result = _is_dynamic_bindings_field(field)
+
+    assert result is expected
+
+
+@pytest.fixture(scope="module")
+def malformed_dynamic_bindings_fields() -> dict[str, FieldDescriptor]:
+    """Builds fields literally named dynamic_bindings with invalid types."""
+    fdp_field = descriptor_pb2.FieldDescriptorProto
+    fdp = descriptor_pb2.FileDescriptorProto(
+        name="runner_compatibility_malformed_bindings_test.proto",
+        package="compat_test",
+        syntax="proto3",
+    )
+
+    scalar_msg = fdp.message_type.add(name="Scalar")
+    _add_field(scalar_msg, "dynamic_bindings", 1, fdp_field.TYPE_STRING)
+
+    map_specs = (
+        ("IntVal", fdp_field.TYPE_STRING, fdp_field.TYPE_INT32),
+        ("IntKey", fdp_field.TYPE_INT32, fdp_field.TYPE_STRING),
+    )
+    for msg_name, key_type, value_type in map_specs:
+        msg = fdp.message_type.add(name=msg_name)
+        _add_map_field(
+            msg, "dynamic_bindings", 1, "Entry", key_type, value_type
+        )
+
+    pool = descriptor_pool.DescriptorPool()
+    file_desc = pool.Add(fdp)
+    assert file_desc is not None
+    return {
+        msg_name: file_desc.message_types_by_name[msg_name].fields_by_name[
+            "dynamic_bindings"
+        ]
+        for msg_name in ("Scalar", "IntVal", "IntKey")
+    }
+
+
+@pytest.mark.parametrize("variant", ["Scalar", "IntVal", "IntKey"])
+def test_is_dynamic_bindings_field_rejects_malformed_dynamic_bindings(
+    malformed_dynamic_bindings_fields: dict[str, FieldDescriptor],
+    variant: str,
+) -> None:
+    """Verifies non-string or non-map fields named dynamic_bindings fail."""
+    field = malformed_dynamic_bindings_fields[variant]
+
+    result = _is_dynamic_bindings_field(field)
+
+    assert result is False
+
+
+@pytest.mark.parametrize(
+    ("raw_segment", "expected"),
+    [
+        ("universal", ("universal", None)),
+        ("airflowOnly", ("airflow_only", None)),
+        ("global_retries[2]", ("global_retries", 2)),
+        ("global_retries[01]", ("global_retries", 1)),
+        ("globalRetries[1]", ("global_retries", 1)),
+    ],
+    ids=[
+        "snake-case-field",
+        "camel-case-field",
+        "indexed-repeated-field",
+        "leading-zero-index-normalized",
+        "camel-case-indexed-repeated-field",
+    ],
+)
+def test_binding_segment_parse_resolves_valid_segments(
+    synthetic_schema: SyntheticSchema,
+    raw_segment: str,
+    expected: tuple[str, int | None],
+) -> None:
+    """Verifies _BindingSegment.parse resolves camelCase and indexed fields."""
+    root_desc = synthetic_schema.root_cls.DESCRIPTOR
+
+    segment = _BindingSegment.parse(root_desc, raw_segment)
+
+    assert segment is not None
+    assert (segment.field.name, segment.list_index) == expected
+
+
+@pytest.mark.parametrize(
+    ("msg_target", "raw_segment"),
+    [
+        ("root_cls", "global_retries[0][1]"),
+        ("root_cls", "global_retries[-1]"),
+        ("root_cls", "universal[0]"),
+        ("root_cls", "dynamic_bindings[0]"),
+        ("root_cls", "nonexistent[0]"),
+        ("root_cls", "nonexistent"),
+        ("root_cls", ""),
+        ("parent_a_cls", "extra_modes[0]"),
+        (orchestration_pipeline_pb2.OrchestrationPipeline, "tags[0]"),
+    ],
+    ids=[
+        "multi-dim-index",
+        "malformed-index-delegated",
+        "indexed-scalar",
+        "indexed-map",
+        "indexed-unknown-field",
+        "unknown-field",
+        "empty-segment",
+        "indexed-repeated-enum",
+        "indexed-repeated-scalar",
+    ],
+)
+def test_binding_segment_parse_rejects_invalid_segments(
+    synthetic_schema: SyntheticSchema,
+    msg_target: str | type[Message],
+    raw_segment: str,
+) -> None:
+    """Verifies _BindingSegment.parse rejects malformed or invalid segments."""
+    msg_cls = _resolve_msg_cls(synthetic_schema, msg_target)
+
+    segment = _BindingSegment.parse(msg_cls.DESCRIPTOR, raw_segment)
+
+    assert segment is None
+
+
+@pytest.mark.parametrize(
+    ("msg_target", "raw_path", "path_prefix", "expected_steps"),
+    [
+        (
+            "parent_a_cls",
+            "named_retries.primary.jitter",
+            "airflow_only",
+            [
+                ("named_retries", "airflow_only.named_retries"),
+                ("jitter", "airflow_only.named_retries['primary'].jitter"),
+            ],
+        ),
+        (
+            "root_cls",
+            "global_retries[0].jitter",
+            "",
+            [
+                ("global_retries", "global_retries"),
+                ("jitter", "global_retries[0].jitter"),
+            ],
+        ),
+        (
+            orchestration_pipeline_pb2.AgentPlatformCreateAndRunCustomJob,
+            "custom_job.fields",
+            "create_and_run_custom_job",
+            [("custom_job", "create_and_run_custom_job.custom_job")],
+        ),
+        ("root_cls", "", "", []),
+        (
+            "root_cls",
+            "airflow_only..v3_flag",
+            "",
+            [("airflow_only", "airflow_only")],
+        ),
+        (
+            "parent_a_cls",
+            "named_retries..jitter",
+            "airflow_only",
+            [("named_retries", "airflow_only.named_retries")],
+        ),
+        (
+            "root_cls",
+            "universal.nested",
+            "",
+            [("universal", "universal")],
+        ),
+        (
+            "root_cls",
+            "global_retries.jitter",
+            "",
+            [("global_retries", "global_retries")],
+        ),
+        (
+            "parent_a_cls",
+            "mode_map.primary.ignored",
+            "airflow_only",
+            [("mode_map", "airflow_only.mode_map")],
+        ),
+        (
+            "parent_a_cls",
+            "int_retries.1.jitter",
+            "airflow_only",
+            [("int_retries", "airflow_only.int_retries")],
+        ),
+    ],
+    ids=[
+        "map-key-and-nested-field",
+        "repeated-indexed-field",
+        "stops-at-skipped-struct-internal-field",
+        "empty-path",
+        "empty-intermediate-segment",
+        "empty-map-key",
+        "scalar-stops-cleanly",
+        "unindexed-repeated-stops",
+        "scalar-map-stops-cleanly",
+        "non-string-map-stops-cleanly",
+    ],
+)
+def test_iter_binding_steps_traverses_paths_and_stops_cleanly(
+    synthetic_schema: SyntheticSchema,
+    msg_target: str | type[Message],
+    raw_path: str,
+    path_prefix: str,
+    expected_steps: list[tuple[str, str]],
+) -> None:
+    """Verifies _iter_binding_steps yields steps and halts on boundaries."""
+    msg_cls = _resolve_msg_cls(synthetic_schema, msg_target)
+    descriptor = msg_cls.DESCRIPTOR
+
+    steps = [
+        (field.name, field_path)
+        for field, field_path in _iter_binding_steps(
+            descriptor=descriptor,
+            raw_path=raw_path,
+            path_prefix=path_prefix,
+        )
+    ]
+
+    assert steps == expected_steps
+
+
+def _build_ai_custom_job_from_builder() -> (
+    orchestration_pipeline_pb2.OrchestrationPipeline
+):
+    """Builds an AI custom job pipeline via OrchestrationPipelineBuilder."""
+    return orchestration_pipeline_builder.OrchestrationPipelineBuilder.build(
+        {
+            "modelVersion": "1.0",
+            "pipelineId": "ai_custom_job_dynamic",
+            "runner": "airflow",
+            "owner": "data-eng",
+            "defaults": {
+                "projectId": "my-project",
+                "location": "us-central1",
+            },
+            "parameters": {
+                "job_spec": {"type": "string", "default": "gcr.io/p/img:v1"},
+                "timeout": {"type": "string", "default": "PT1H"},
+            },
+            "actions": [
+                {
+                    "ai": {
+                        "name": "train_model",
+                        "agentPlatform": {
+                            "createAndRunCustomJob": {
+                                "customJob": {
+                                    "image": "${parameters.job_spec}"
+                                },
+                                "executionTimeout": "${parameters.timeout}",
+                            }
+                        },
+                    }
+                }
+            ],
+        }
+    )
+
+
+def _build_ai_custom_job_direct_proto() -> (
+    orchestration_pipeline_pb2.OrchestrationPipeline
+):
+    """Builds an AI custom job proto with unpopulated agent_platform."""
+    custom_job_prefix = "agent_platform.create_and_run_custom_job"
+    return orchestration_pipeline_pb2.OrchestrationPipeline(
+        model_version="1.0",
+        pipeline_id="ai_direct_binding",
+        runner=orchestration_pipeline_pb2.airflow,
+        actions=[
+            orchestration_pipeline_pb2.Action(
+                ai=orchestration_pipeline_pb2.AIAction(
+                    name="train_model",
+                    dynamic_bindings={
+                        f"{custom_job_prefix}.custom_job.image": (
+                            "parameters.spec"
+                        ),
+                        f"{custom_job_prefix}.execution_timeout": (
+                            "parameters.timeout"
+                        ),
+                    },
+                )
+            )
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    "build_pipeline",
+    [_build_ai_custom_job_from_builder, _build_ai_custom_job_direct_proto],
+    ids=["builder", "direct-proto"],
+)
+@pytest.mark.parametrize(
+    ("runtime_version", "expected_issues"),
+    [
+        (
+            "2.10.5+composer",
+            [
+                CompatibilityIssue(
+                    field_path=(
+                        "actions[0].ai.agent_platform.create_and_run_custom_job"
+                    ),
+                    runner="airflow",
+                    runtime_version="2.10.5+composer",
+                    required_min_version="2.11",
+                    supported_runners=("airflow",),
+                )
+            ],
+        ),
+        ("2.11.0+composer", []),
+    ],
+    ids=["below-min-version", "meets-min-version"],
+)
+def test_ai_custom_job_dynamic_bindings_enforce_compatibility(
+    build_pipeline: Callable[
+        [], orchestration_pipeline_pb2.OrchestrationPipeline
+    ],
+    runtime_version: str,
+    expected_issues: list[CompatibilityIssue],
+) -> None:
+    """Verifies AI custom job bindings enforce min_version and deduplicate."""
+    pipeline = build_pipeline()
+
+    issues = RunnerCompatibilityValidator.validate(
+        pipeline, runner="airflow", runtime_version=runtime_version
+    )
+
+    assert set(pipeline.actions[0].ai.dynamic_bindings) == {
+        "agent_platform.create_and_run_custom_job.custom_job.image",
+        "agent_platform.create_and_run_custom_job.execution_timeout",
+    }
+    assert issues == expected_issues
+
+
+def test_dynamic_bindings_walk_nested_map_indexed_and_camelcase_paths(
+    synthetic_schema: SyntheticSchema,
+) -> None:
+    """Verifies dynamic_bindings catches nested targets and skips bad paths."""
+    msg = synthetic_schema.root_cls(
+        airflow_only=synthetic_schema.parent_a_cls(
+            dynamic_bindings={
+                "v3Flag": "parameters.flag",
+                "v3_flag": "parameters.flag_duplicate",
+                "named_retries.primary.jitter": "parameters.jitter",
+                "unknown_field": "parameters.ignored",
+            }
+        ),
+        dynamic_bindings={
+            "airflow_only.v3_flag": "parameters.outer_duplicate",
+            "dynamic_bindings": "parameters.self_map",
+            "dynamic_bindings.k": "parameters.self_key",
+            "global_retries[0].jitter": "parameters.global_jitter",
+        },
+    )
+
+    issues = RunnerCompatibilityValidator.validate(
+        msg, runner="airflow", runtime_version="2.10"
+    )
+
+    assert issues == [
+        CompatibilityIssue(
+            field_path="airflow_only.named_retries['primary'].jitter",
+            runner="airflow",
+            runtime_version="2.10",
+            required_min_version="3.0",
+            supported_runners=("airflow",),
+        ),
+        CompatibilityIssue(
+            field_path="airflow_only.v3_flag",
+            runner="airflow",
+            runtime_version="2.10",
+            required_min_version="3.0",
+            supported_runners=("airflow",),
+        ),
+        CompatibilityIssue(
+            field_path="global_retries[0].jitter",
+            runner="airflow",
+            runtime_version="2.10",
+            required_min_version="3.0",
+            supported_runners=("airflow",),
+        ),
+    ]
+
+
+def test_dynamic_bindings_deduplicate_nested_static_map_and_indexed_fields(
+    synthetic_schema: SyntheticSchema,
+) -> None:
+    """Verifies dynamic_bindings deduplicates against static nested fields."""
+    msg = synthetic_schema.root_cls(
+        airflow_only=synthetic_schema.parent_a_cls(
+            v3_flag="direct",
+            named_retries={
+                "primary": synthetic_schema.shared_retry_cls(jitter=True)
+            },
+            dynamic_bindings={
+                "v3Flag": "parameters.flag",
+                "named_retries.primary.jitter": "parameters.jitter",
+            },
+        ),
+        global_retries=[synthetic_schema.shared_retry_cls(jitter=True)],
+        dynamic_bindings={
+            "global_retries[0].jitter": "parameters.global_jitter",
+        },
+    )
+
+    issues = RunnerCompatibilityValidator.validate(
+        msg, runner="airflow", runtime_version="2.10"
+    )
+
+    assert issues == [
+        CompatibilityIssue(
+            field_path="airflow_only.v3_flag",
+            runner="airflow",
+            runtime_version="2.10",
+            required_min_version="3.0",
+            supported_runners=("airflow",),
+        ),
+        CompatibilityIssue(
+            field_path="airflow_only.named_retries['primary'].jitter",
+            runner="airflow",
+            runtime_version="2.10",
+            required_min_version="3.0",
+            supported_runners=("airflow",),
+        ),
+        CompatibilityIssue(
+            field_path="global_retries[0].jitter",
+            runner="airflow",
+            runtime_version="2.10",
+            required_min_version="3.0",
+            supported_runners=("airflow",),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    "include_static_fields",
+    [False, True],
+    ids=["bindings-only", "also-statically-populated"],
+)
+def test_dynamic_bindings_untagged_root_targets_fail_and_deduplicate(
+    synthetic_schema: SyntheticSchema,
+    include_static_fields: bool,
+) -> None:
+    """Verifies untagged root bindings fail and dedupe with static fields."""
+    kwargs: dict[str, Any] = {
+        "dynamic_bindings": {
+            "universal": "parameters.ok",
+            "untagged_field": "parameters.bad_scalar",
+            "untagged_submessage.jitter": "parameters.bad_submessage",
+        }
+    }
+    if include_static_fields:
+        kwargs["untagged_field"] = "direct"
+        kwargs["untagged_submessage"] = synthetic_schema.shared_retry_cls(
+            retries=1
+        )
+    msg = synthetic_schema.root_cls(**kwargs)
+
+    issues = RunnerCompatibilityValidator.validate(
+        msg, runner="airflow", runtime_version="2.10"
+    )
+
+    assert issues == [
+        CompatibilityIssue(
+            field_path="untagged_field",
+            runner="airflow",
+            runtime_version="2.10",
+            required_min_version=None,
+            supported_runners=(),
+        ),
+        CompatibilityIssue(
+            field_path="untagged_submessage",
+            runner="airflow",
+            runtime_version="2.10",
+            required_min_version=None,
+            supported_runners=(),
+        ),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("runner", "runtime_version", "expected_issues"),
+    [
+        (
+            "other_runner",
+            None,
+            [
+                CompatibilityIssue(
+                    field_path="dynamic_bindings",
+                    runner="other_runner",
+                    runtime_version=None,
+                    required_min_version=None,
+                    supported_runners=("airflow",),
+                )
+            ],
+        ),
+        (
+            "airflow",
+            "2.8",
+            [
+                CompatibilityIssue(
+                    field_path="dynamic_bindings",
+                    runner="airflow",
+                    runtime_version="2.8",
+                    required_min_version="2.9",
+                    supported_runners=("airflow",),
+                )
+            ],
+        ),
+        (
+            "airflow",
+            "2.10",
+            [
+                CompatibilityIssue(
+                    field_path=(
+                        "defaults.retry_policy.exponential_backoff.multiplier"
+                    ),
+                    runner="airflow",
+                    runtime_version="2.10",
+                    required_min_version="3.3",
+                    supported_runners=("airflow",),
+                )
+            ],
+        ),
+        ("airflow", "3.3", []),
+    ],
+    ids=[
+        "unsupported-runner-prunes",
+        "below-bindings-min-version-prunes",
+        "below-target-min-version",
+        "meets-target-min-version",
+    ],
+)
+def test_root_dynamic_bindings_enforces_field_and_target_compatibility(
+    runner: str,
+    runtime_version: str | None,
+    expected_issues: list[CompatibilityIssue],
+) -> None:
+    """Verifies root dynamic_bindings prunes early and checks target rules."""
+    pipeline = orchestration_pipeline_pb2.OrchestrationPipeline(
+        dynamic_bindings={
+            "defaults.retry_policy.exponential_backoff.multiplier": (
+                "parameters.multiplier"
+            ),
+        }
+    )
+
+    issues = RunnerCompatibilityValidator.validate(
+        pipeline, runner=runner, runtime_version=runtime_version
+    )
+
+    assert issues == expected_issues
+
+
+def test_dynamic_bindings_inherit_and_narrow_ancestor_runners(
+    synthetic_schema: SyntheticSchema,
+) -> None:
+    """Verifies dynamic_bindings paths inherit and narrow ancestor runners."""
+    msg = synthetic_schema.root_cls(
+        dynamic_bindings={
+            "airflow_only.label": "parameters.label",
+            "global_retries[0].retries": "parameters.retries",
+            "airflow_only.retry.cross_runner_v3": "parameters.flag",
+        }
+    )
+
+    issues = RunnerCompatibilityValidator.validate(
+        msg, runner="airflow", runtime_version="2.10"
+    )
+
+    assert issues == [
+        CompatibilityIssue(
+            field_path="airflow_only.retry.cross_runner_v3",
+            runner="airflow",
+            runtime_version="2.10",
+            required_min_version="3.0",
+            supported_runners=("airflow",),
+        )
+    ]
+
+
+def test_dynamic_bindings_rejects_unsupported_runner_target(
+    synthetic_schema: SyntheticSchema,
+) -> None:
+    """Verifies dynamic_bindings reports unsupported target runner cleanly."""
+    msg = synthetic_schema.root_cls(
+        dynamic_bindings={"airflow_only.label": "parameters.label"}
+    )
+
+    issues = RunnerCompatibilityValidator.validate(msg, runner="runner_b")
+
+    assert issues == [
+        CompatibilityIssue(
+            field_path="airflow_only",
+            runner="runner_b",
+            runtime_version=None,
+            required_min_version=None,
+            supported_runners=("airflow",),
+        )
+    ]
+
+
+def test_dynamic_bindings_non_string_map_stops_without_duplicate_issue(
+    synthetic_schema: SyntheticSchema,
+) -> None:
+    """Verifies non-string maps stop binding traversal without duplicates."""
+    msg = synthetic_schema.root_cls(
+        airflow_only=synthetic_schema.parent_a_cls(
+            int_retries={1: synthetic_schema.shared_retry_cls(jitter=True)},
+            dynamic_bindings={"int_retries.1.jitter": "parameters.jitter"},
+        )
+    )
+
+    issues = RunnerCompatibilityValidator.validate(
+        msg, runner="airflow", runtime_version="2.10"
+    )
+
+    assert issues == [
+        CompatibilityIssue(
+            field_path="airflow_only.int_retries[1].jitter",
+            runner="airflow",
+            runtime_version="2.10",
+            required_min_version="3.0",
+            supported_runners=("airflow",),
+        )
+    ]
+
+
+def test_dynamic_bindings_keeps_parent_runners_when_bindings_field_is_narrower(
+    synthetic_schema: SyntheticSchema,
+) -> None:
+    """Verifies sibling bindings inherit parent runners, not bindings rules."""
+    msg = synthetic_schema.root_cls(
+        multi_runner=synthetic_schema.parent_b_cls(
+            dynamic_bindings={"airflow_only_flag": "parameters.flag"}
+        )
+    )
+
+    issues = RunnerCompatibilityValidator.validate(msg, runner="runner_b")
+
+    assert issues == [
+        CompatibilityIssue(
+            field_path="multi_runner.airflow_only_flag",
+            runner="runner_b",
+            runtime_version=None,
+            required_min_version=None,
+            supported_runners=("airflow",),
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("runner", "runtime_version", "required_min_version"),
+    [
+        ("airflow", "2.10", "3.0"),
+        ("runner_b", None, None),
+    ],
+    ids=["below-min-version", "unsupported-runner"],
+)
+def test_dynamic_bindings_incompatible_repeated_field_stops_without_cascading(
+    synthetic_schema: SyntheticSchema,
+    runner: str,
+    runtime_version: str | None,
+    required_min_version: str | None,
+) -> None:
+    """Verifies incompatible repeated targets emit once across indexed paths."""
+    msg = synthetic_schema.root_cls(
+        dynamic_bindings={
+            "v3_retries[0].jitter": "parameters.a",
+            "v3_retries[1].jitter": "parameters.b",
+        }
+    )
+
+    issues = RunnerCompatibilityValidator.validate(
+        msg, runner=runner, runtime_version=runtime_version
+    )
+
+    assert issues == [
+        CompatibilityIssue(
+            field_path="v3_retries",
+            runner=runner,
+            runtime_version=runtime_version,
+            required_min_version=required_min_version,
+            supported_runners=("airflow",),
+        )
+    ]

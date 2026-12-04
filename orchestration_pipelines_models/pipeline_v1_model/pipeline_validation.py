@@ -30,7 +30,7 @@ from orchestration_pipelines_models.pipeline_v1_model.protos import (
 )
 from orchestration_pipelines_models.utils import cel_utils, time_utils
 
-_INDEXED_SEGMENT_RE = re.compile(r"^([^\[\]]+)((?:\[\d+\])+)$")
+_INDEXED_SEGMENT_RE = re.compile(r"([^\[\]]+)((?:\[[0-9]{1,9}\])+)")
 _PARAM_NAME_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 _PARAM_TYPE_TO_VALUE_KIND = {
     orchestration_pipeline_pb2.Parameter.Type.string: "string_value",
@@ -55,8 +55,12 @@ _DBT_NO_FULL_REFRESH_COMMANDS = frozenset(
 
 def parse_indexed_segment(segment: str) -> tuple[str, list[int]] | None:
     """Parses `'field[0]'` or `'matrix[0][1]'` into `(name, [indices])`."""
+    if "[" not in segment:
+        return None
+
     if not (match := _INDEXED_SEGMENT_RE.fullmatch(segment)):
         return None
+
     indices = [int(idx) for idx in match.group(2)[1:-1].split("][")]
     return match.group(1), indices
 
