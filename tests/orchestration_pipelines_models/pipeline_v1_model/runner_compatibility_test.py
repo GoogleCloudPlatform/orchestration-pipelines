@@ -701,6 +701,151 @@ def test_custom_job_override_airflow_version_boundary(
         ]
 
 
+@pytest.mark.parametrize(
+    ("runtime_version", "expected_compatible"),
+    [
+        (None, True),
+        ("2.8", False),
+        ("2.9", True),
+        ("2.10.5+composer", True),
+        ("3.2.2+composer", True),
+        ("3.3", True),
+    ],
+)
+def test_exponential_backoff_base_fields_compatible_with_airflow_2_9(
+    runtime_version: str | None,
+    expected_compatible: bool,
+) -> None:
+    """Verifies initial_delay and max_delay work on Airflow >= 2.9."""
+    pipeline = orchestration_pipeline_pb2.OrchestrationPipeline(
+        model_version="1.0",
+        pipeline_id="exp_backoff_base",
+        runner=orchestration_pipeline_pb2.airflow,
+        defaults=orchestration_pipeline_pb2.Defaults(
+            project_id="my-project",
+            location="us-central1",
+            retry_policy=orchestration_pipeline_pb2.RetryPolicy(
+                max_retries=2,
+                exponential_backoff=orchestration_pipeline_pb2.ExponentialBackoffStrategy(
+                    initial_delay="PT10S",
+                    max_delay="PT5M",
+                ),
+            ),
+        ),
+    )
+
+    issues = RunnerCompatibilityValidator.validate(
+        pipeline, runner="airflow", runtime_version=runtime_version
+    )
+
+    if expected_compatible:
+        assert issues == []
+    else:
+        assert [issue.field_path for issue in issues] == [
+            "model_version",
+            "pipeline_id",
+            "runner",
+            "defaults.project_id",
+            "defaults.location",
+            "defaults.retry_policy",
+        ]
+
+
+@pytest.mark.parametrize(
+    ("runtime_version", "expected_compatible"),
+    [
+        (None, True),
+        ("2.9", False),
+        ("2.10.5+composer", False),
+        ("2.11.1-build.23", False),
+        ("3.0", False),
+        ("3.1.7", False),
+        ("3.2.2+composer", False),
+        ("3.3.0rc1", False),
+        ("3.3", True),
+        ("3.3.1+composer", True),
+    ],
+)
+@pytest.mark.parametrize("randomize_jitter", [False, True])
+@pytest.mark.parametrize("multiplier", [0.0, 2.0, 3.0])
+def test_exponential_backoff_custom_fields_require_airflow_3_3(
+    runtime_version: str | None,
+    expected_compatible: bool,
+    randomize_jitter: bool,
+    multiplier: float,
+) -> None:
+    """Verifies explicit backoff options require Airflow >= 3.3 even at defaults."""
+    pipeline = orchestration_pipeline_pb2.OrchestrationPipeline(
+        model_version="1.0",
+        pipeline_id="exp_backoff_custom",
+        runner=orchestration_pipeline_pb2.airflow,
+        defaults=orchestration_pipeline_pb2.Defaults(
+            retry_policy=orchestration_pipeline_pb2.RetryPolicy(
+                max_retries=2,
+                exponential_backoff=orchestration_pipeline_pb2.ExponentialBackoffStrategy(
+                    initial_delay="PT10S",
+                    multiplier=multiplier,
+                    randomize_jitter=randomize_jitter,
+                ),
+            ),
+        ),
+        actions=[
+            orchestration_pipeline_pb2.Action(
+                python=orchestration_pipeline_pb2.PythonAction(
+                    name="py_step",
+                    main_file_path="main.py",
+                    retry_policy=orchestration_pipeline_pb2.RetryPolicy(
+                        max_retries=1,
+                        exponential_backoff=orchestration_pipeline_pb2.ExponentialBackoffStrategy(
+                            initial_delay="PT5S",
+                            randomize_jitter=randomize_jitter,
+                        ),
+                    ),
+                    engine=orchestration_pipeline_pb2.PythonEngine(
+                        local=orchestration_pipeline_pb2.LocalEngine()
+                    ),
+                )
+            )
+        ],
+    )
+
+    issues = RunnerCompatibilityValidator.validate(
+        pipeline, runner="airflow", runtime_version=runtime_version
+    )
+
+    if expected_compatible:
+        assert issues == []
+    else:
+        assert issues == [
+            CompatibilityIssue(
+                field_path="defaults.retry_policy.exponential_backoff.multiplier",
+                runner="airflow",
+                runtime_version=runtime_version,
+                required_min_version="3.3",
+                supported_runners=("airflow",),
+            ),
+            CompatibilityIssue(
+                field_path=(
+                    "defaults.retry_policy.exponential_backoff.randomize_jitter"
+                ),
+                runner="airflow",
+                runtime_version=runtime_version,
+                required_min_version="3.3",
+                supported_runners=("airflow",),
+            ),
+            CompatibilityIssue(
+                field_path=(
+                    "actions[0].python.retry_policy.exponential_backoff."
+                    "randomize_jitter"
+                ),
+                runner="airflow",
+                runtime_version=runtime_version,
+                required_min_version="3.3",
+                supported_runners=("airflow",),
+            ),
+        ]
+
+
 def test_unsupported_runner_reports_highest_incompatible_capability_roots() -> (
     None
 ):

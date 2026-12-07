@@ -135,13 +135,18 @@ retry policy fields are static only (not parameterizable via `${ ... }`).
   - `initial_delay` (string, **Required**): Initial delay for the first retry
     (e.g., `"10s"`).
   - `max_delay` (string): Maximum upper bound for the delay (e.g., `"10m"`).
-  - `multiplier` (double): Exponential scaling factor (Default: `2.0`).
-    *Note: Custom multipliers are supported on Airflow 3.3+. Airflow 2 defaults
-    to 2.0.*
-  - `randomize_jitter` (bool): Whether to introduce random jitter (Default:
-    `false`).
-    *Note: Custom jitter configuration is supported on Airflow 3.3+. Airflow 2
-    uses built-in hash-based jitter.*
+  - `multiplier` (double, optional, supported on `airflow >= 3.3`): Exponential
+    scaling factor (Default: `2.0`).
+    *Note: Setting `multiplier` to any explicit value (including `2.0` or `0.0`)
+    requires Airflow 3.3+ for compatibility checks (omit the field on earlier
+    versions). At runtime, Airflow 2.x and 3.0–3.2 ignore custom multipliers and
+    fall back to Airflow's built-in exponential backoff (`2.0`).*
+  - `randomize_jitter` (bool, optional, supported on `airflow >= 3.3`): Whether
+    to introduce random jitter (Default: `false`).
+    *Note: Setting `randomize_jitter` to any explicit value (including `false`)
+    requires Airflow 3.3+ for compatibility checks (omit the field on earlier
+    versions). At runtime, Airflow 2.x and 3.0–3.2 ignore custom jitter settings
+    and always use Airflow's built-in hash-based jitter.*
 
 ---
 

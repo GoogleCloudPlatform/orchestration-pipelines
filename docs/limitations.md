@@ -56,10 +56,11 @@ constraints, and temporary limitations of `orchestration-pipelines`.
 - **Event-driven scheduling** The library currently do not support enabling
   pipeline to be triggered based on anything else than a schedule and manual
   trigger.
-- **Exponential Backoff Retry Strategy:** Configuring a custom `multiplier` (other
-  than 2.0) or disabling jitter (`randomizeJitter: false`) is not supported on
-  Airflow 2. Full customization of multiplier and deterministic backoff without
-  jitter is supported on Airflow 3.3+.
+- **Exponential Backoff Retry Strategy:** Setting `multiplier` or
+  `randomize_jitter` requires Airflow 3.3+ (`BackoffRetryPolicy`). Airflow
+  versions earlier than 3.3 (both Airflow 2.x and Airflow 3.0–3.2) ignore custom
+  `multiplier` and `randomize_jitter` in Airflow's retry scheduler and fall back
+  to built-in hash-based jitter with a fixed multiplier of 2.0.
 
 ## 3. Managed Airflow on GCP limitations
 

@@ -169,8 +169,16 @@ message ExponentialBackoffStrategy {
   string max_delay = 2 [
     (pipeline_models.validation.is_iso8601_duration) = true
   ];
-  double multiplier = 3; // Default: 2.0
-  bool randomize_jitter = 4; // Default: false
+  // Setting multiplier explicitly (including 2.0 or 0.0) requires Airflow 3.3+
+  // (BackoffRetryPolicy); omit on earlier versions. Default: 2.0.
+  optional double multiplier = 3 [
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "3.3" }
+  ];
+  // Setting randomize_jitter explicitly (including false) requires Airflow 3.3+
+  // (BackoffRetryPolicy); omit on earlier versions. Default: false.
+  optional bool randomize_jitter = 4 [
+    (pipeline_models.validation.supported_on) = { runner: "airflow", min_version: "3.3" }
+  ];
 }
 
 message RetryPolicy {

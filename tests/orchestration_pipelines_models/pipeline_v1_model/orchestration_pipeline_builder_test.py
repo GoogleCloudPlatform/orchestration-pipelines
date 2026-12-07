@@ -1771,5 +1771,49 @@ def test_build_preserves_non_cel_external_variables_and_struct_list_dicts():
     assert bash_action.params["env"]["SPARK_LOG"] == "${spark.yarn.app.container.log.dir}"
 
 
+def test_build_preserves_explicit_exponential_backoff_default_field_presence():
+    pipeline_def = _make_pipeline(
+        defaults={
+            "project_id": "p",
+            "location": "us-central1",
+            "retry_policy": {
+                "max_retries": 2,
+                "exponential_backoff": {
+                    "initial_delay": "10s",
+                    "randomize_jitter": False,
+                },
+            },
+        },
+        actions=[
+            {
+                "python": {
+                    "name": "s",
+                    "main_file_path": "gs://b/j.py",
+                    "python_callable": "run",
+                    "retry_policy": {
+                        "max_retries": 1,
+                        "exponential_backoff": {
+                            "initial_delay": "5s",
+                            "multiplier": 0.0,
+                        },
+                    },
+                    "engine": {"local": {}},
+                }
+            }
+        ],
+    )
+
+    pipeline = OrchestrationPipelineBuilder.build(pipeline_def)
+    eb = pipeline.defaults.retry_policy.exponential_backoff
+    assert eb.HasField("randomize_jitter")
+    assert eb.randomize_jitter is False
+    assert not eb.HasField("multiplier")
+
+    action_eb = pipeline.actions[0].python.retry_policy.exponential_backoff
+    assert action_eb.HasField("multiplier")
+    assert action_eb.multiplier == 0.0
+    assert not action_eb.HasField("randomize_jitter")
+
+
 if __name__ == "__main__":
     unittest.main()
