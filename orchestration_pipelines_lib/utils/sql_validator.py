@@ -26,6 +26,7 @@ from typing import Any, overload
 __all__ = [
     "BQ_DEST_PART_NAMES",
     "JINJA_BLOCK_DELIMITERS",
+    "SqlDialect",
     "SqlToken",
     "SqlTokenKind",
     "extract_bq_query_params",
@@ -38,9 +39,17 @@ BQ_DEST_PART_NAMES = ("projectId", "datasetId", "tableId")
 JINJA_BLOCK_DELIMITERS = (("{{", "}}"), ("{%", "%}"), ("{#", "#}"))
 _JINJA_OPEN_TOKENS = tuple(open_tok for open_tok, _ in JINJA_BLOCK_DELIMITERS)
 
-_NON_CODE_START_RE = re.compile(r"--|/\*|[#'\"`]")
-_LINE_COMMENT_OPENERS: tuple[str, ...] = ("#", "--")
-_LINE_COMMENT_END_RE = re.compile(r"\r\n|\r|\n")
+_DOLLAR_QUOTED_TAG_PATTERN = r"\$[A-Za-z]*\$"
+_GOOGLE_SQL_NON_CODE_START_RE = re.compile(r"--|/\*|[#'\"`]")
+# Keep [a-zA-Z0-9_] in sync with _is_ascii_ident_char (Spark ASCII IDENTIFIER).
+_SPARK_SQL_NON_CODE_START_RE = re.compile(
+    r"--|/\*(?!\+)|(?<![a-zA-Z0-9_])[rR]['\"]"
+    rf"|{_DOLLAR_QUOTED_TAG_PATTERN}|['\"`]"
+)
+_GOOGLE_SQL_LINE_COMMENT_END_RE = re.compile(r"\r\n|\r|\n")
+_SPARK_SQL_LINE_COMMENT_END_RE = re.compile(r"(?<!\\)\n|\r\n|\r")
+_DOLLAR_QUOTED_TAG_RE = re.compile(_DOLLAR_QUOTED_TAG_PATTERN)
+_BLOCK_COMMENT_NO_HINT_DELIM_RE = re.compile(r"/\*(?!\+)|\*/")
 
 _SQL_PARAM_RE = re.compile(r"\$\{([a-zA-Z0-9_-]+)\}")
 _MAX_BQ_IDENTIFIER_LENGTH = 1024
@@ -69,6 +78,80 @@ _BQ_UNQUOTED_SQL_VALUE_RE = re.compile(
 _UNSAFE_SQL_STRING_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029'\"`\\;|&]")
 
 
+class SqlDialect(StrEnum):
+    """SQL dialects supported by ``scan_sql_tokens``.
+
+    In ``SPARK_SQL``:
+
+    - ``"..."`` is always emitted as ``SqlTokenKind.STRING_LITERAL``
+      (matching Spark's ``DOUBLEQUOTED_STRING`` lexer boundaries, even when
+      ``spark.sql.ansi.doubleQuotedIdentifiers=true`` parses it as an
+      identifier).
+    - Dollar-quoted tags follow Apache Spark's ``SqlBaseLexer.g4``
+      (``$[A-Za-z]*$``).
+    - Nested ``/*+`` inside ``/* ... */`` does not increment comment nesting
+      depth (matching released Apache Spark through 4.2.0; upstream
+      ``master`` uses ``NESTED_BRACKETED_COMMENT``, where it does nest), so
+      security-sensitive callers should fail closed on block ``COMMENT``
+      tokens where ``"/*+" in token.text[2:]``.
+    """
+
+    GOOGLE_SQL = "googlesql"
+    SPARK_SQL = "spark_sql"
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _DialectLexerConfig:
+    non_code_start_re: re.Pattern[str]
+    line_comment_openers: tuple[str, ...]
+    line_comment_end_re: re.Pattern[str]
+    nested_block_comment_delim_re: re.Pattern[str] | None
+    exclude_hint_comments: bool
+    triple_quoted_strings: bool
+    unescaped_raw_strings: bool
+    dollar_quoted_strings: bool
+    string_allow_doubled: bool
+    backtick_allow_backslash: bool
+    backtick_allow_doubled: bool
+
+
+_DIALECT_LEXER_CONFIGS: Mapping[SqlDialect, _DialectLexerConfig] = {
+    SqlDialect.GOOGLE_SQL: _DialectLexerConfig(
+        non_code_start_re=_GOOGLE_SQL_NON_CODE_START_RE,
+        line_comment_openers=("#", "--"),
+        line_comment_end_re=_GOOGLE_SQL_LINE_COMMENT_END_RE,
+        nested_block_comment_delim_re=None,
+        exclude_hint_comments=False,
+        triple_quoted_strings=True,
+        # GoogleSQL raw strings still pair `\` with the next char, so `\'`
+        # cannot terminate `r'...'` (unlike Spark SQL).
+        unescaped_raw_strings=False,
+        dollar_quoted_strings=False,
+        string_allow_doubled=False,
+        backtick_allow_backslash=True,
+        backtick_allow_doubled=False,
+    ),
+    SqlDialect.SPARK_SQL: _DialectLexerConfig(
+        non_code_start_re=_SPARK_SQL_NON_CODE_START_RE,
+        line_comment_openers=("--",),
+        line_comment_end_re=_SPARK_SQL_LINE_COMMENT_END_RE,
+        nested_block_comment_delim_re=_BLOCK_COMMENT_NO_HINT_DELIM_RE,
+        exclude_hint_comments=True,
+        triple_quoted_strings=False,
+        unescaped_raw_strings=True,
+        dollar_quoted_strings=True,
+        string_allow_doubled=True,
+        backtick_allow_backslash=False,
+        backtick_allow_doubled=True,
+    ),
+}
+
+
+def _is_ascii_ident_char(ch: str) -> bool:
+    # Must stay in sync with [a-zA-Z0-9_] (Spark ASCII IDENTIFIER class).
+    return ch.isascii() and (ch.isalnum() or ch == "_")
+
+
 class SqlTokenKind(StrEnum):
     """Lexical token kinds produced by ``scan_sql_tokens``."""
 
@@ -90,11 +173,13 @@ class SqlToken:
 class _SqlScanner:
     """Single-pass O(N) lexical scanner over a SQL query string."""
 
-    def __init__(self, query: str, *, allow_doubled: bool = False) -> None:
+    def __init__(
+        self, query: str, *, dialect: SqlDialect = SqlDialect.GOOGLE_SQL
+    ) -> None:
         self._query = query
         self._length = len(query)
         self._idx: int = 0
-        self._allow_doubled = allow_doubled
+        self._config = _DIALECT_LEXER_CONFIGS[SqlDialect(dialect)]
 
     def scan(self) -> list[SqlToken]:
         """Splits the SQL query into contiguous lexical tokens."""
@@ -110,20 +195,29 @@ class _SqlScanner:
         return tokens
 
     def _scan_code(self) -> int:
-        match = _NON_CODE_START_RE.search(self._query, self._idx + 1)
+        match = self._config.non_code_start_re.search(
+            self._query, self._idx + 1
+        )
         return match.start() if match is not None else self._length
 
-    def _scan_quoted(self, delim: str) -> tuple[int, bool]:
+    def _scan_quoted(
+        self,
+        delim: str,
+        *,
+        start_idx: int | None = None,
+        allow_backslash: bool = True,
+        allow_doubled: bool = False,
+    ) -> tuple[int, bool]:
         delim_len = len(delim)
-        idx = self._idx + delim_len
+        idx = self._idx + delim_len if start_idx is None else start_idx
 
         while idx < self._length:
-            if self._query[idx] == "\\":
+            if allow_backslash and self._query[idx] == "\\":
                 idx += 2
                 continue
 
             if self._query.startswith(delim, idx):
-                if self._allow_doubled and self._query.startswith(
+                if allow_doubled and self._query.startswith(
                     delim, idx + delim_len
                 ):
                     idx += 2 * delim_len
@@ -135,10 +229,33 @@ class _SqlScanner:
 
         return self._length, False
 
+    def _scan_nested_block_comment(
+        self, delim_re: re.Pattern[str]
+    ) -> tuple[int, bool]:
+        # Released Apache Spark's SqlBaseLexer.g4 (through 4.2.0) uses a single
+        # recursive BRACKETED_COMMENT rule guarded by `{!isHint()}?`, so
+        # nested `/*+` does not increase nesting depth. (Upstream Spark master
+        # introduced NESTED_BRACKETED_COMMENT, where nested `/*+` does nest.)
+        # Keeping the scanner accurate for releases and total here lets callers
+        # fail closed on nested `/*+` inside block comments across future
+        # Spark releases.
+        idx = self._idx + 2
+        depth = 1
+
+        while depth > 0:
+            match = delim_re.search(self._query, idx)
+            if match is None:
+                return self._length, False
+
+            depth += 1 if match.group(0) == "/*" else -1
+            idx = match.end()
+
+        return idx, True
+
     def _scan_comment(self) -> tuple[int, bool] | None:
-        for opener in _LINE_COMMENT_OPENERS:
+        for opener in self._config.line_comment_openers:
             if self._query.startswith(opener, self._idx):
-                match = _LINE_COMMENT_END_RE.search(
+                match = self._config.line_comment_end_re.search(
                     self._query, self._idx + len(opener)
                 )
                 return (
@@ -146,28 +263,92 @@ class _SqlScanner:
                     True,
                 )
 
-        if self._query.startswith("/*", self._idx):
+        if self._query.startswith("/*", self._idx) and not (
+            self._config.exclude_hint_comments
+            and self._query.startswith("/*+", self._idx)
+        ):
+            if self._config.nested_block_comment_delim_re is not None:
+                return self._scan_nested_block_comment(
+                    self._config.nested_block_comment_delim_re
+                )
+
             pos = self._query.find("*/", self._idx + 2)
             return (pos + 2, True) if pos != -1 else (self._length, False)
 
         return None
 
+    def _is_unescaped_raw_string_start(self) -> bool:
+        if not self._config.unescaped_raw_strings:
+            return False
+
+        if self._idx + 1 >= self._length:
+            return False
+
+        if self._query[self._idx] not in ("r", "R"):
+            return False
+
+        if self._query[self._idx + 1] not in ("'", '"'):
+            return False
+
+        return self._idx == 0 or not _is_ascii_ident_char(
+            self._query[self._idx - 1]
+        )
+
+    def _scan_dollar_quoted_string(self) -> tuple[int, bool] | None:
+        if (
+            not self._config.dollar_quoted_strings
+            or self._query[self._idx] != "$"
+        ):
+            return None
+
+        tag_match = _DOLLAR_QUOTED_TAG_RE.match(self._query, self._idx)
+        if tag_match is None:
+            return None
+
+        tag = tag_match.group(0)
+        pos = self._query.find(tag, tag_match.end())
+        return (pos + len(tag), True) if pos != -1 else (self._length, False)
+
     def _scan_sql_token(self) -> tuple[SqlTokenKind, int, bool]:
+        if self._is_unescaped_raw_string_start():
+            end, is_closed = self._scan_quoted(
+                self._query[self._idx + 1],
+                start_idx=self._idx + 2,
+                allow_backslash=False,
+                allow_doubled=False,
+            )
+            return SqlTokenKind.STRING_LITERAL, end, is_closed
+
+        dollar_string = self._scan_dollar_quoted_string()
+        if dollar_string is not None:
+            end, is_closed = dollar_string
+            return SqlTokenKind.STRING_LITERAL, end, is_closed
+
         ch = self._query[self._idx]
         match ch:
             case "'" | '"' if (
-                not self._allow_doubled
+                self._config.triple_quoted_strings
                 and self._query.startswith(ch * 3, self._idx)
             ):
-                end, is_closed = self._scan_quoted(ch * 3)
+                end, is_closed = self._scan_quoted(
+                    ch * 3, allow_backslash=True, allow_doubled=False
+                )
                 return SqlTokenKind.STRING_LITERAL, end, is_closed
 
             case "'" | '"':
-                end, is_closed = self._scan_quoted(ch)
+                end, is_closed = self._scan_quoted(
+                    ch,
+                    allow_backslash=True,
+                    allow_doubled=self._config.string_allow_doubled,
+                )
                 return SqlTokenKind.STRING_LITERAL, end, is_closed
 
             case "`":
-                end, is_closed = self._scan_quoted(ch)
+                end, is_closed = self._scan_quoted(
+                    ch,
+                    allow_backslash=self._config.backtick_allow_backslash,
+                    allow_doubled=self._config.backtick_allow_doubled,
+                )
                 return SqlTokenKind.BACKTICK_IDENT, end, is_closed
 
             case _:
@@ -183,16 +364,21 @@ class _SqlScanner:
 
 
 def scan_sql_tokens(
-    query: str, *, allow_doubled: bool = False
+    query: str, *, dialect: SqlDialect = SqlDialect.GOOGLE_SQL
 ) -> list[SqlToken]:
     """Lexically scans SQL into code, identifier, string, and comment tokens.
 
+    See ``SqlDialect`` for dialect-specific lexing rules and caveats.
+
     Args:
         query: SQL string to tokenize.
-        allow_doubled: Whether doubled delimiters (such as ``''`` or `` `` ``)
-            escape quotes/backticks. Defaults to ``False`` for GoogleSQL.
+        dialect: SQL dialect rules governing comments, quotes, raw strings,
+            and backticks. Defaults to ``SqlDialect.GOOGLE_SQL``.
+
+    Raises:
+        ValueError: If ``dialect`` is not a valid ``SqlDialect``.
     """
-    return _SqlScanner(query, allow_doubled=allow_doubled).scan()
+    return _SqlScanner(query, dialect=dialect).scan()
 
 
 def _format_value_for_error(

@@ -23,6 +23,7 @@ import pytest
 
 from orchestration_pipelines_lib.utils import sql_validator
 from orchestration_pipelines_lib.utils.sql_validator import (
+    SqlDialect,
     SqlToken,
     SqlTokenKind,
     scan_sql_tokens,
@@ -249,18 +250,552 @@ def test_scan_sql_tokens_reports_closure(
                 SqlToken(SqlTokenKind.CODE, ")"),
             ],
         ),
+        (
+            r"SELECT `col\`, ${id} FROM `t`",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.BACKTICK_IDENT, r"`col\`"),
+                SqlToken(SqlTokenKind.CODE, ", ${id} FROM "),
+                SqlToken(SqlTokenKind.BACKTICK_IDENT, "`t`"),
+            ],
+        ),
+        (
+            r"SELECT r'foo\' WHERE id = ${id}",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r"r'foo\'"),
+                SqlToken(SqlTokenKind.CODE, " WHERE id = ${id}"),
+            ],
+        ),
+        (
+            r'SELECT R"foo\" WHERE id = ${id} -- "',
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r'R"foo\"'),
+                SqlToken(SqlTokenKind.CODE, " WHERE id = ${id} "),
+                SqlToken(SqlTokenKind.COMMENT, '-- "'),
+            ],
+        ),
+        (
+            "SELECT bar'x'",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT bar"),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "'x'"),
+            ],
+        ),
+        (
+            "# SELECT ${id}",
+            [SqlToken(SqlTokenKind.CODE, "# SELECT ${id}")],
+        ),
+        (
+            "/* outer /* inner */ still comment */ SELECT 1",
+            [
+                SqlToken(
+                    SqlTokenKind.COMMENT,
+                    "/* outer /* inner */ still comment */",
+                ),
+                SqlToken(SqlTokenKind.CODE, " SELECT 1"),
+            ],
+        ),
+        (
+            "SELECT $$'$$ WHERE id = ${id} -- '",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "$$'$$"),
+                SqlToken(SqlTokenKind.CODE, " WHERE id = ${id} "),
+                SqlToken(SqlTokenKind.COMMENT, "-- '"),
+            ],
+        ),
+        (
+            "SELECT $tag$it's $$nested$$$tag$ WHERE id = ${id}",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(
+                    SqlTokenKind.STRING_LITERAL,
+                    "$tag$it's $$nested$$$tag$",
+                ),
+                SqlToken(SqlTokenKind.CODE, " WHERE id = ${id}"),
+            ],
+        ),
+        (
+            "SELECT $Tag$still $tag$ open$Tag$ WHERE id = ${id}",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(
+                    SqlTokenKind.STRING_LITERAL,
+                    "$Tag$still $tag$ open$Tag$",
+                ),
+                SqlToken(SqlTokenKind.CODE, " WHERE id = ${id}"),
+            ],
+        ),
+        (
+            "SELECT $$$$ WHERE id = ${id}",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "$$$$"),
+                SqlToken(SqlTokenKind.CODE, " WHERE id = ${id}"),
+            ],
+        ),
+        (
+            "SELECT a$$'$$",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT a"),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "$$'$$"),
+            ],
+        ),
+        (
+            "-- note \\\n'\nSELECT * FROM t WHERE id = ${id} -- '",
+            [
+                SqlToken(SqlTokenKind.COMMENT, "-- note \\\n'\n"),
+                SqlToken(
+                    SqlTokenKind.CODE,
+                    "SELECT * FROM t WHERE id = ${id} ",
+                ),
+                SqlToken(SqlTokenKind.COMMENT, "-- '"),
+            ],
+        ),
+        (
+            "-- note \\\\\n'\nSELECT 1",
+            [
+                SqlToken(SqlTokenKind.COMMENT, "-- note \\\\\n'\n"),
+                SqlToken(SqlTokenKind.CODE, "SELECT 1"),
+            ],
+        ),
+        (
+            "-- note \\\r\nSELECT 1",
+            [
+                SqlToken(SqlTokenKind.COMMENT, "-- note \\\r\n"),
+                SqlToken(SqlTokenKind.CODE, "SELECT 1"),
+            ],
+        ),
+        (
+            "-- note \\\rSELECT 1",
+            [
+                SqlToken(SqlTokenKind.COMMENT, "-- note \\\r"),
+                SqlToken(SqlTokenKind.CODE, "SELECT 1"),
+            ],
+        ),
+        (
+            "SELECT /*+ H('*/') */ * FROM t WHERE id = ${id} -- '",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT /*+ H("),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "'*/'"),
+                SqlToken(
+                    SqlTokenKind.CODE,
+                    ") */ * FROM t WHERE id = ${id} ",
+                ),
+                SqlToken(SqlTokenKind.COMMENT, "-- '"),
+            ],
+        ),
+        (
+            "/*+ BROADCAST(${t}) */ SELECT 1",
+            [SqlToken(SqlTokenKind.CODE, "/*+ BROADCAST(${t}) */ SELECT 1")],
+        ),
+        (
+            "/*+/* comment */ SELECT 1",
+            [
+                SqlToken(SqlTokenKind.CODE, "/*+"),
+                SqlToken(SqlTokenKind.COMMENT, "/* comment */"),
+                SqlToken(SqlTokenKind.CODE, " SELECT 1"),
+            ],
+        ),
+        (
+            "SELECT /* /*+ */ 1 FROM t WHERE id = ${id} -- */",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.COMMENT, "/* /*+ */"),
+                SqlToken(
+                    SqlTokenKind.CODE,
+                    " 1 FROM t WHERE id = ${id} ",
+                ),
+                SqlToken(SqlTokenKind.COMMENT, "-- */"),
+            ],
+        ),
+        (
+            "/* /*+ /* inner */ */ SELECT 1",
+            [
+                SqlToken(SqlTokenKind.COMMENT, "/* /*+ /* inner */ */"),
+                SqlToken(SqlTokenKind.CODE, " SELECT 1"),
+            ],
+        ),
+        (
+            "/* /*+*/ SELECT 1",
+            [
+                SqlToken(SqlTokenKind.COMMENT, "/* /*+*/"),
+                SqlToken(SqlTokenKind.CODE, " SELECT 1"),
+            ],
+        ),
+        (
+            "/**/",
+            [SqlToken(SqlTokenKind.COMMENT, "/**/")],
+        ),
+        (
+            "/* /* */* */",
+            [SqlToken(SqlTokenKind.COMMENT, "/* /* */* */")],
+        ),
+        (
+            "/* /* */*/* */",
+            [
+                SqlToken(SqlTokenKind.COMMENT, "/* /* */*/"),
+                SqlToken(SqlTokenKind.CODE, "* */"),
+            ],
+        ),
+        (
+            "REFRESH TABLE t",
+            [SqlToken(SqlTokenKind.CODE, "REFRESH TABLE t")],
+        ),
+        (
+            r"r'foo\'",
+            [SqlToken(SqlTokenKind.STRING_LITERAL, r"r'foo\'")],
+        ),
+        (
+            "SELECT r'a''b'",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "r'a'"),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "'b'"),
+            ],
+        ),
+        (
+            "SELECT r''",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "r''"),
+            ],
+        ),
+        (
+            r"SELECT 'a\''",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r"'a\''"),
+            ],
+        ),
+        (
+            r"SELECT 1r'a\''",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT 1r"),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r"'a\''"),
+            ],
+        ),
+        (
+            r"SELECT _r'a\''",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT _r"),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r"'a\''"),
+            ],
+        ),
+        (
+            r"SELECT (r'a\')",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT ("),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r"r'a\'"),
+                SqlToken(SqlTokenKind.CODE, ")"),
+            ],
+        ),
+        (
+            r"SELECT a+r'foo\'",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT a+"),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r"r'foo\'"),
+            ],
+        ),
+        (
+            "SELECT $tag_1$'x'$tag_1$",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT $tag_1$"),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "'x'"),
+                SqlToken(SqlTokenKind.CODE, "$tag_1$"),
+            ],
+        ),
+        (
+            "SELECT $1$'x'$1$",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT $1$"),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "'x'"),
+                SqlToken(SqlTokenKind.CODE, "$1$"),
+            ],
+        ),
+        (
+            "SELECT $a$foo$b$a$ WHERE id = ${id}",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "$a$foo$b$a$"),
+                SqlToken(SqlTokenKind.CODE, " WHERE id = ${id}"),
+            ],
+        ),
+        (
+            r"SELECT 'a\\' WHERE id = ${id}",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r"'a\\'"),
+                SqlToken(SqlTokenKind.CODE, " WHERE id = ${id}"),
+            ],
+        ),
+        (
+            r"SELECT 'a\\'' WHERE id = ${id} -- '",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(
+                    SqlTokenKind.STRING_LITERAL,
+                    r"'a\\'' WHERE id = ${id} -- '",
+                ),
+            ],
+        ),
+        (
+            r'SELECT "a\""',
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r'"a\""'),
+            ],
+        ),
+        (
+            r'SELECT "a\"\"b"',
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r'"a\"\"b"'),
+            ],
+        ),
     ],
 )
-def test_scan_sql_tokens_allow_doubled_escapes(
+def test_scan_sql_tokens_spark_sql_syntax(
     query: str,
     expected_tokens: list[SqlToken],
 ) -> None:
-    """Treats doubled delimiters as escapes only when allow_doubled=True."""
-    tokens = scan_sql_tokens(query, allow_doubled=True)
+    """Scans Spark SQL doubled quotes, raw/dollar strings, comments, and hints."""
+    tokens = scan_sql_tokens(query, dialect=SqlDialect.SPARK_SQL)
 
     assert "".join(tok.text for tok in tokens) == query
     assert tokens == expected_tokens
     assert all(tok.is_closed for tok in tokens)
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_tokens"),
+    [
+        (
+            r'SELECT R"foo\" WHERE id = ${id}"',
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, r'R"foo\"'),
+                SqlToken(SqlTokenKind.CODE, " WHERE id = ${id}"),
+                SqlToken(SqlTokenKind.STRING_LITERAL, '"', is_closed=False),
+            ],
+        ),
+        (
+            "/* outer /* inner */",
+            [
+                SqlToken(
+                    SqlTokenKind.COMMENT,
+                    "/* outer /* inner */",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            "/* /*+/*/ SELECT 1",
+            [
+                SqlToken(
+                    SqlTokenKind.COMMENT,
+                    "/* /*+/*/ SELECT 1",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            "/*/",
+            [
+                SqlToken(
+                    SqlTokenKind.COMMENT,
+                    "/*/",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            "/*/*/",
+            [
+                SqlToken(
+                    SqlTokenKind.COMMENT,
+                    "/*/*/",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            "/*/*/*/",
+            [
+                SqlToken(
+                    SqlTokenKind.COMMENT,
+                    "/*/*/*/",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            "SELECT `col``",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(
+                    SqlTokenKind.BACKTICK_IDENT,
+                    "`col``",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            r"SELECT 'a\'''",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(
+                    SqlTokenKind.STRING_LITERAL,
+                    r"'a\'''",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            "SELECT $$unclosed '",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(
+                    SqlTokenKind.STRING_LITERAL,
+                    "$$unclosed '",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            "SELECT $$$",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(
+                    SqlTokenKind.STRING_LITERAL,
+                    "$$$",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            "SELECT $tag$unclosed $other$",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(
+                    SqlTokenKind.STRING_LITERAL,
+                    "$tag$unclosed $other$",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            r"SELECT r'unclosed",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(
+                    SqlTokenKind.STRING_LITERAL,
+                    "r'unclosed",
+                    is_closed=False,
+                ),
+            ],
+        ),
+        (
+            r'SELECT R"unclosed',
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(
+                    SqlTokenKind.STRING_LITERAL,
+                    'R"unclosed',
+                    is_closed=False,
+                ),
+            ],
+        ),
+    ],
+)
+def test_scan_sql_tokens_spark_sql_unclosed_boundaries(
+    query: str,
+    expected_tokens: list[SqlToken],
+) -> None:
+    """Tracks unclosed Spark SQL quotes, raw/dollar strings, and nested comments."""
+    tokens = scan_sql_tokens(query, dialect=SqlDialect.SPARK_SQL)
+
+    assert "".join(tok.text for tok in tokens) == query
+    assert tokens == expected_tokens
+
+
+def test_scan_sql_tokens_rejects_invalid_dialect() -> None:
+    """Rejects unknown SQL dialect values."""
+    invalid_dialect: Any = "invalid"
+
+    with pytest.raises(ValueError):
+        scan_sql_tokens("SELECT 1", dialect=invalid_dialect)
+
+
+@pytest.mark.parametrize(
+    ("query", "expected_googlesql_tokens", "expected_spark_tokens"),
+    [
+        (
+            "SELECT '''a'${id}'''",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "'''a'${id}'''"),
+            ],
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "'''a'"),
+                SqlToken(SqlTokenKind.CODE, "${id}"),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "'''", is_closed=False),
+            ],
+        ),
+        (
+            "SELECT $$'$$",
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT $$"),
+                SqlToken(
+                    SqlTokenKind.STRING_LITERAL,
+                    "'$$",
+                    is_closed=False,
+                ),
+            ],
+            [
+                SqlToken(SqlTokenKind.CODE, "SELECT "),
+                SqlToken(SqlTokenKind.STRING_LITERAL, "$$'$$"),
+            ],
+        ),
+        (
+            "-- note \\\nSELECT 1",
+            [
+                SqlToken(SqlTokenKind.COMMENT, "-- note \\\n"),
+                SqlToken(SqlTokenKind.CODE, "SELECT 1"),
+            ],
+            [
+                SqlToken(SqlTokenKind.COMMENT, "-- note \\\nSELECT 1"),
+            ],
+        ),
+        (
+            "/*+ BROADCAST(t) */ SELECT 1",
+            [
+                SqlToken(SqlTokenKind.COMMENT, "/*+ BROADCAST(t) */"),
+                SqlToken(SqlTokenKind.CODE, " SELECT 1"),
+            ],
+            [
+                SqlToken(
+                    SqlTokenKind.CODE,
+                    "/*+ BROADCAST(t) */ SELECT 1",
+                ),
+            ],
+        ),
+    ],
+)
+def test_scan_sql_tokens_dialect_differences(
+    query: str,
+    expected_googlesql_tokens: list[SqlToken],
+    expected_spark_tokens: list[SqlToken],
+) -> None:
+    """Verifies dialect differences between GoogleSQL and Spark SQL."""
+    googlesql_tokens = scan_sql_tokens(query, dialect=SqlDialect.GOOGLE_SQL)
+    spark_tokens = scan_sql_tokens(query, dialect=SqlDialect.SPARK_SQL)
+
+    assert googlesql_tokens == expected_googlesql_tokens
+    assert spark_tokens == expected_spark_tokens
 
 
 @pytest.mark.parametrize(
