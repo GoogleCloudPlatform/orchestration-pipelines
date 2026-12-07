@@ -463,8 +463,11 @@ pipeline.
 - **Supported on**: `airflow >= 2.9`
 - **Key Fields**:
   - `operator_class` (string, **Required**): Fully qualified Python path to the
-    Airflow operator class (e.g., `airflow.operators.bash.BashOperator`,
-    `airflow.providers.http.operators.http.HttpOperator`).
+    Airflow operator class (e.g., `airflow.operators.bash.BashOperator` on
+    Airflow 2, `airflow.providers.standard.operators.bash.BashOperator` on
+    Airflow 3, or `airflow.providers.http.operators.http.HttpOperator`).
+    Compatibility depends on the target Airflow and provider versions installed
+    in your runner environment.
   - `params` (mapping/dictionary): Operator-specific parameters passed directly
     to the operator's constructor as keyword arguments (`**kwargs`). Supports
     arbitrarily nested structures (primitives, lists, maps) to configure
