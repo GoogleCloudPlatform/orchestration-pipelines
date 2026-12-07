@@ -24,10 +24,12 @@
 #
 """Unit tests for the PipelineValidator."""
 
+import types
 import unittest
 
 import pytest
 from google.protobuf import struct_pb2
+from google.protobuf.descriptor import FieldDescriptor
 
 from orchestration_pipelines_models.pipeline_v1_model.pipeline_validation import (
     PipelineValidator,
@@ -1653,6 +1655,53 @@ def test_notebook_action_parameterizable_output_uri_prefix(base_pipeline):
         match=r"actions\[2\]\.notebook\.output_uri_prefix.*undefined parameter 'undefined_param'",
     ):
         PipelineValidator.validate(base_pipeline)
+
+
+@pytest.mark.parametrize(
+    ("field_name", "expected"),
+    [
+        ("actions", True),
+        ("model_version", False),
+    ],
+)
+def test_is_field_repeated_handles_runtime_descriptors(
+    field_name: str,
+    expected: bool,
+) -> None:
+    """Checks is_field_repeated on real protobuf message descriptors."""
+    field = OrchestrationPipeline.DESCRIPTOR.fields_by_name[field_name]
+
+    result = PipelineValidator.is_field_repeated(field)
+
+    assert result is expected
+
+
+@pytest.mark.parametrize(
+    ("field_attrs", "expected"),
+    [
+        ({"is_repeated": True}, True),
+        ({"is_repeated": False}, False),
+        (
+            {
+                "is_repeated": False,
+                "label": FieldDescriptor.LABEL_REPEATED,
+            },
+            False,
+        ),
+        ({"label": FieldDescriptor.LABEL_REPEATED}, True),
+        ({"label": FieldDescriptor.LABEL_OPTIONAL}, False),
+    ],
+)
+def test_is_field_repeated_supports_is_repeated_and_label(
+    field_attrs: dict[str, object],
+    expected: bool,
+) -> None:
+    """Checks is_repeated precedence and FieldDescriptor.label fallback."""
+    field = types.SimpleNamespace(**field_attrs)
+
+    result = PipelineValidator.is_field_repeated(field)
+
+    assert result is expected
 
 
 if __name__ == "__main__":

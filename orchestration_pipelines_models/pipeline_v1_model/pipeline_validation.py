@@ -309,6 +309,9 @@ class PipelineValidator:
     @staticmethod
     def is_field_repeated(field: FieldDescriptor) -> bool:
         """Checks if field is repeated across different protobuf backends."""
+        is_repeated = getattr(field, "is_repeated", None)
+        if isinstance(is_repeated, bool):
+            return is_repeated
         try:
             return field.cardinality == FieldDescriptor.CARDINALITY_REPEATED
         except AttributeError:
