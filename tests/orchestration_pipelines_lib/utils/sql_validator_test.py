@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-"""Unit tests for the lexical SQL tokenizer and BigQuery SQL validator."""
+"""Unit tests for the lexical SQL tokenizer and SQL validators."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 import pytest
@@ -1154,3 +1154,651 @@ def test_validate_bq_destination_table_dict_formats_non_str_values(
         sql_validator.validate_bq_destination_table_dict(dest)
 
     assert repr(bad_table_id) in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Dummy Name 2",
+        "2",
+        "2026-10-22",
+        "my_dataset.my_table",
+        "gs://bucket/data/path",
+    ],
+)
+def test_validate_dataproc_sql_variables_allows_valid_baseline_values(
+    value: str,
+) -> None:
+    """Allows safe baseline Dataproc SQL variable values."""
+    sql_validator.validate_dataproc_sql_variables({"v": value})
+
+
+@pytest.mark.parametrize("key", [None, 123, "bad key", "", "a.b"])
+def test_validate_dataproc_sql_variables_rejects_invalid_variable_names(
+    key: Any,
+) -> None:
+    """Rejects unsafe or malformed Dataproc SQL variable names."""
+    with pytest.raises(ValueError, match="Invalid Dataproc SQL variable name"):
+        sql_validator.validate_dataproc_sql_variables({key: "ok"})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        None,
+        123,
+        "",
+        "a'b",
+        'a"b',
+        "a`b",
+        "a\\b",
+        "a;b",
+        "a|b",
+        "a&b",
+        "a--b",
+        "a/*b",
+        "a*/b",
+        "a\nb",
+        "a\rb",
+        "a\x00b",
+        "a\u2028b",
+        "a\u2029b",
+        "a\x85b",
+        "$",
+        "foo{bar}",
+        "foo}bar",
+        "${env:SECRET}",
+    ],
+)
+def test_validate_dataproc_sql_variables_rejects_invalid_baseline_values(
+    value: Any,
+) -> None:
+    """Rejects unsafe Dataproc SQL variable values under baseline rules."""
+    with pytest.raises(ValueError, match="Invalid Dataproc SQL variable 'v'"):
+        sql_validator.validate_dataproc_sql_variables({"v": value})
+
+
+def test_validate_dataproc_sql_variables_rejects_inline_baseline_value() -> (
+    None
+):
+    """Enforces baseline delimiter checks even inside inline string SQL."""
+    with pytest.raises(ValueError, match="Invalid Dataproc SQL variable"):
+        sql_validator.validate_dataproc_sql_variables(
+            {"a": "$", "b": "{env:SECRET}"}, query="SELECT '${a}${b}'"
+        )
+
+
+@pytest.mark.parametrize("bad_vars", [[("k", "v")], "not-a-mapping"])
+def test_validate_dataproc_sql_variables_rejects_non_mapping(
+    bad_vars: Any,
+) -> None:
+    """Rejects non-mapping Dataproc SQL variables payloads."""
+    with pytest.raises(ValueError, match="must be a mapping"):
+        sql_validator.validate_dataproc_sql_variables(bad_vars)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("bad key " + "x" * 200, "ok"),
+        ("v", "bad'val " + "x" * 200),
+    ],
+)
+def test_validate_dataproc_sql_variables_truncates_long_error_text(
+    key: str,
+    value: str,
+) -> None:
+    """Truncates oversized invalid names and values in error messages."""
+    oversized = key if len(key) > len(value) else value
+
+    with pytest.raises(ValueError) as exc_info:
+        sql_validator.validate_dataproc_sql_variables({key: value})
+
+    msg = str(exc_info.value)
+    assert oversized not in msg
+    assert "..." in msg
+    assert "chars)" in msg
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        None,
+        "",
+        [],
+        (),
+        "SELECT 1",
+        ["SELECT 1"],
+        "SELECT * FROM t WHERE id = ${id}",
+    ],
+)
+def test_validate_dataproc_sql_variables_allows_empty_mapping(
+    query: str | Sequence[str] | None,
+) -> None:
+    """Allows empty Dataproc SQL variable mappings."""
+    sql_validator.validate_dataproc_sql_variables({}, query=query)
+
+
+@pytest.mark.parametrize("query", ["", "   ", [], (), ["", "   "]])
+@pytest.mark.parametrize("value", ["a--b", "a/*b*/c"])
+def test_validate_dataproc_sql_variables_blank_query_enforces_baseline(
+    query: str | Sequence[str],
+    value: str,
+) -> None:
+    """Rejects comment delimiters when query is empty or whitespace-only."""
+    with pytest.raises(ValueError, match="Invalid Dataproc SQL variable 'v'"):
+        sql_validator.validate_dataproc_sql_variables({"v": value}, query=query)
+
+
+@pytest.mark.parametrize(
+    "bad_query",
+    [
+        b"SELECT 1",
+        bytearray(b"SELECT 1"),
+        memoryview(b""),
+        (q for q in ["SELECT 1"]),
+        {"SELECT 1"},
+        123,
+        ["SELECT 1", 123],
+    ],
+)
+def test_validate_dataproc_sql_variables_rejects_invalid_query_types(
+    bad_query: Any,
+) -> None:
+    """Rejects non-str or invalid query sequence types."""
+    with pytest.raises(ValueError, match="Dataproc SQL query"):
+        sql_validator.validate_dataproc_sql_variables(
+            {"v": "ok"}, query=bad_query
+        )
+
+
+@pytest.mark.parametrize(
+    "prefix", ["", "hivevar:", "hiveconf:", "spark:", "sparkconf:"]
+)
+def test_validate_dataproc_sql_variables_allows_placeholder_prefixes(
+    prefix: str,
+) -> None:
+    """Allows valid values across supported Dataproc placeholder prefixes."""
+    query = f"SELECT * FROM t WHERE id = ${{{prefix}id}}"
+
+    sql_validator.validate_dataproc_sql_variables({"id": "42"}, query=query)
+
+
+@pytest.mark.parametrize(
+    ("query", "variables"),
+    [
+        (
+            "SELECT * FROM t WHERE name = '${name}' OR id = ${id}",
+            {"name": "Dummy Name 2", "id": "2"},
+        ),
+        (
+            "SELECT * FROM t WHERE note = 'it''s ${name}'",
+            {"name": "ok"},
+        ),
+        (
+            "SELECT * FROM `${tbl}` WHERE id = ${hivevar:id}",
+            {"tbl": "my_ds.orders", "id": "42"},
+        ),
+        (
+            "SELECT * FROM `my_db.${tbl}$snapshots`",
+            {"tbl": "orders"},
+        ),
+        (
+            "SELECT `price$_${ccy}` FROM t",
+            {"ccy": "usd"},
+        ),
+        (
+            "SELECT * FROM `${prefix}_${env:STAGE}`",
+            {"prefix": "sales"},
+        ),
+        (
+            "SELECT `:${col}` FROM t",
+            {"col": "val"},
+        ),
+        (
+            "SELECT * FROM t WHERE path = '${p}'",
+            {"p": "gs://bucket/run--1/data"},
+        ),
+        (
+            "SELECT * FROM t WHERE note = '${n}'",
+            {"n": "a/*b*/c"},
+        ),
+        (
+            "SELECT '${env:PUBLIC}_${name}'",
+            {"name": "world"},
+        ),
+        (
+            "SELECT '${env:FOO$BAR}_${name}'",
+            {"name": "world"},
+        ),
+        (
+            "SELECT '${env:PUBLIC}',\n'${name}'",
+            {"name": "world"},
+        ),
+        (
+            "SELECT '${env:PUBLIC} ${name}'",
+            {"name": "world"},
+        ),
+        (
+            "SELECT r'safe_${name}'",
+            {"name": "val"},
+        ),
+        (
+            "SELECT * FROM t WHERE total = 100 - ${d}",
+            {"d": "-1"},
+        ),
+        (
+            "-- hdr\rSELECT * FROM `${tbl}`",
+            {"tbl": "my_ds.orders"},
+        ),
+        (
+            (
+                "-- author: ${user}\n"
+                "/* ticket: ${ticket} */\n"
+                "SELECT * FROM `${tbl}`"
+            ),
+            {"user": "alice", "ticket": "PROJ-123", "tbl": "my_ds.orders"},
+        ),
+        (
+            "SELECT $$hello ${name}$$",
+            {"name": "world"},
+        ),
+        (
+            "SELECT * FROM t WHERE id = ${other}",
+            {"id": "42"},
+        ),
+        (
+            ["SET x = 1", "SELECT * FROM t WHERE path = '${p}'"],
+            {"p": "gs://bucket/run--1/data"},
+        ),
+        (
+            "SELECT * FROM t WHERE name = '${a--b}'",
+            {"a--b": "ok"},
+        ),
+        (
+            "SELECT /*+ COALESCE(${n}) */ * FROM t",
+            {"n": "4"},
+        ),
+        (
+            'SELECT "${name}"',
+            {"name": "a--b/*c*/"},
+        ),
+        (
+            ("SELECT '${a}'", "SELECT '${b}'"),
+            {"a": "foo", "b": "bar"},
+        ),
+        (
+            ["SELECT '${a}'", "   "],
+            {"a": "a--b"},
+        ),
+        (
+            "SELECT * FROM `${tbl}`",
+            {"tbl": "é" * 512},
+        ),
+        (
+            "SELECT * FROM t WHERE col = ${v}",
+            {"v": "a" * 1024},
+        ),
+        (
+            "-- note: ${n}\nSELECT 1",
+            {"n": "a/*b*/c -- d"},
+        ),
+        (
+            "/* outer /* inner ${x} */ */ SELECT 1",
+            {"x": "ok"},
+        ),
+    ],
+)
+def test_validate_dataproc_sql_variables_allows_valid_inline_contexts(
+    query: str | Sequence[str],
+    variables: dict[str, str],
+) -> None:
+    """Allows context-safe Dataproc SQL variables for inline queries."""
+    sql_validator.validate_dataproc_sql_variables(variables, query=query)
+
+
+@pytest.mark.parametrize(
+    "prefix", ["", "hivevar:", "hiveconf:", "spark:", "sparkconf:"]
+)
+@pytest.mark.parametrize(
+    ("template", "variables", "expected_match"),
+    [
+        (
+            "SELECT * FROM t WHERE id = ${__PREFIX__id}",
+            {"id": "2 OR 1=1"},
+            "Invalid SQL unquoted parameter",
+        ),
+        (
+            "SELECT * FROM `${__PREFIX__tbl}`",
+            {"tbl": "orders=1"},
+            "Invalid Dataproc SQL identifier variable",
+        ),
+        (
+            "SELECT * FROM orders WHERE total = 100 -${__PREFIX__d} "
+            "AND tenant_id = 42",
+            {"d": "-1"},
+            "altered lexical token boundaries",
+        ),
+        (
+            r"SELECT * FROM t WHERE x = ${__PREFIX__p}'foo\' "
+            r"AND id = ${id} -- '",
+            {"p": "r", "id": "1 OR 1=1"},
+            "altered lexical token boundaries",
+        ),
+        (
+            "SELECT * FROM t WHERE id = ${__PREFIX__a--b}",
+            {"a--b": "1 OR 1=1"},
+            "spans lexical token boundaries",
+        ),
+    ],
+)
+def test_validate_dataproc_sql_variables_rejects_unsafe_placeholder_prefixes(
+    prefix: str,
+    template: str,
+    variables: dict[str, str],
+    expected_match: str,
+) -> None:
+    """Rejects unsafe Dataproc variables across all placeholder prefixes."""
+    query = template.replace("__PREFIX__", prefix)
+
+    with pytest.raises(ValueError, match=expected_match):
+        sql_validator.validate_dataproc_sql_variables(variables, query=query)
+
+
+@pytest.mark.parametrize(
+    ("query", "variables"),
+    [
+        ("SELECT * FROM t WHERE id = ${${k}}", {"k": "v", "v": "1 OR 1=1"}),
+        (
+            "SELECT * FROM t WHERE id = ${hivevar:${k}}",
+            {"k": "v", "v": "1 OR 1=1"},
+        ),
+        ("SELECT * FROM t WHERE name = '${${k}}'", {"k": "env:SECRET"}),
+        ("SELECT * FROM t WHERE name = '${env:${k}}'", {"k": "SECRET"}),
+        ("SELECT * FROM t WHERE name = '${${other}:${k}}'", {"k": "SECRET"}),
+        ("SELECT '${env:A$${k}}'", {"k": "B"}),
+        ("SELECT '${${other}$${k}}'", {"k": "B"}),
+        ("SELECT '${${env:A$B}:${k}}'", {"k": "SECRET"}),
+        ("SELECT ${env:'${k}'}", {"k": "SECRET"}),
+        ("SELECT ${env:${k}--}", {"k": "SECRET"}),
+        ("SELECT '${env:${k}\tX}'", {"k": "SECRET"}),
+        ("SELECT '${env:${k}\nX}'", {"k": "SECRET"}),
+        ("SELECT '${env:${}${k}}'", {"k": "SECRET"}),
+        ("SELECT '${env:${k}${}}'", {"k": "SECRET"}),
+        ("SELECT '${env:${k}${}'", {"k": "SECRET"}),
+        ("SELECT '${env:${k}${unused}'", {"k": "SECRET"}),
+        (["SELECT '${env:'", "'${k}}'"], {"k": "SECRET"}),
+    ],
+)
+def test_validate_dataproc_sql_variables_rejects_nested_placeholders(
+    query: str | Sequence[str],
+    variables: dict[str, str],
+) -> None:
+    """Rejects nested Dataproc placeholders formed across substitutions."""
+    with pytest.raises(ValueError, match="nested placeholder"):
+        sql_validator.validate_dataproc_sql_variables(variables, query=query)
+
+
+@pytest.mark.parametrize(
+    ("query", "variables"),
+    [
+        ("SELECT -${d}", {"d": "-1"}),
+        (
+            r"SELECT * FROM t WHERE x = ${p}'foo\' AND id = ${id} -- '",
+            {"p": "R", "id": "1 OR 1=1"},
+        ),
+        (
+            r'SELECT * FROM t WHERE x = ${p}"foo\" AND id = ${id} -- "',
+            {"p": "r", "id": "1 OR 1=1"},
+        ),
+        (
+            r"SELECT * FROM t WHERE false ${p}r'foo\' ' "
+            r"IS NOT NULL OR id = ${id} -- '",
+            {"p": "o", "id": "1 OR 1=1"},
+        ),
+        (
+            "/* *${x} SELECT * FROM t WHERE id = ${id} -- */",
+            {"x": "/", "id": "1 OR 1=1"},
+        ),
+        (
+            "/* /${x} */ SELECT * FROM t WHERE id = ${id}",
+            {"x": "*", "id": "1"},
+        ),
+        ("/*${x}*/ SELECT 1", {"x": "/"}),
+        ("/* ${x}*/ SELECT 1", {"x": "/"}),
+        (
+            "SELECT $tag$foo$${x}$ WHERE id = ${id} -- $tag$",
+            {"x": "tag", "id": "1 OR 1=1"},
+        ),
+        ("SELECT /*${x} */ * FROM t", {"x": "+ BROADCAST(t)"}),
+    ],
+)
+def test_validate_dataproc_sql_variables_rejects_boundary_altering_substitutions(
+    query: str,
+    variables: dict[str, str],
+) -> None:
+    """Rejects substitutions that alter lexical SQL token boundaries."""
+    with pytest.raises(ValueError, match="altered lexical token boundaries"):
+        sql_validator.validate_dataproc_sql_variables(variables, query=query)
+
+
+@pytest.mark.parametrize(
+    ("query", "variables"),
+    [
+        ("SELECT ${env:${a--b}}", {"a--b": "SECRET"}),
+        (
+            "SELECT * FROM t WHERE a = $a$hello$a${k} "
+            "AND tenant_id = 42 AND b = $a$ OR 1=1 -- $a$",
+            {"k": "1"},
+        ),
+        (
+            "SELECT * FROM t WHERE a = $$hello$${k} "
+            "AND tenant_id = 42 AND b = $$ OR 1=1 -- $$",
+            {"k": "1"},
+        ),
+    ],
+)
+def test_validate_dataproc_sql_variables_rejects_spanning_placeholders(
+    query: str,
+    variables: dict[str, str],
+) -> None:
+    """Rejects variable placeholders that straddle lexical token boundaries."""
+    with pytest.raises(ValueError, match="spans lexical token boundaries"):
+        sql_validator.validate_dataproc_sql_variables(variables, query=query)
+
+
+@pytest.mark.parametrize(
+    ("query", "variables", "token_kind"),
+    [
+        ("SELECT * FROM `${tbl}", {"tbl": "orders"}, "backtick_ident"),
+        ("SELECT * FROM `.${tbl}", {"tbl": "orders"}, "backtick_ident"),
+        (
+            "SELECT * FROM t WHERE name = '${name}",
+            {"name": "Dummy Name 2"},
+            "string_literal",
+        ),
+        ('SELECT "${name}', {"name": "ok"}, "string_literal"),
+        ("SELECT '''a'${id}'''", {"id": "1 OR 1=1"}, "string_literal"),
+        ("SELECT '${a}' WHERE x = 'unclosed", {"a": "ok"}, "string_literal"),
+        (
+            ["SELECT '${a}' WHERE x = 'unclosed", "   "],
+            {"a": "ok"},
+            "string_literal",
+        ),
+        (
+            ["SELECT 'unclosed", "' OR id = ${id} -- '"],
+            {"id": "1 OR 1=1"},
+            "string_literal",
+        ),
+        (["SELECT '${env:", "${k}}'"], {"k": "SECRET"}, "string_literal"),
+        ("/* unclosed ${id}", {"id": "1"}, "comment"),
+        (
+            ["/* unclosed", "*/ SELECT * FROM t WHERE id = ${id}"],
+            {"id": "1"},
+            "comment",
+        ),
+    ],
+)
+def test_validate_dataproc_sql_variables_rejects_unclosed_tokens(
+    query: str | Sequence[str],
+    variables: dict[str, str],
+    token_kind: str,
+) -> None:
+    """Rejects inline Dataproc SQL queries containing unclosed lexical tokens."""
+    with pytest.raises(ValueError, match=f"unclosed {token_kind} token"):
+        sql_validator.validate_dataproc_sql_variables(variables, query=query)
+
+
+@pytest.mark.parametrize(
+    ("query", "variables"),
+    [
+        ("SELECT * FROM t WHERE id = ${id}", {"id": "2 UNION SELECT 1"}),
+        ("SELECT * FROM t WHERE id = ${id}", {"id": "1--comment"}),
+        (r"SELECT `col\`, ${id} FROM `t`", {"id": "1 OR 1=1"}),
+        (r"SELECT r'foo\' WHERE id = ${id} -- '", {"id": "1 OR 1=1"}),
+        (r'SELECT R"foo\" WHERE id = ${id} -- "', {"id": "1 OR 1=1"}),
+        ("# ${id}", {"id": "1 OR 1=1"}),
+        ("SELECT '''a'${id}''''", {"id": "1 OR 1=1"}),
+        ("-- hdr\rSELECT 'hello' WHERE id = ${id} -- '", {"id": "2 OR 1=1"}),
+        (
+            "SELECT REPLACE(a, '''', '') WHERE id = ${id} "
+            "AND x = REPLACE(b, '''', '')",
+            {"id": "1 OR 1=1"},
+        ),
+        ("SELECT '''a' WHERE id = ${id}", {"id": "1 OR 1=1"}),
+        ("SELECT /*+ COALESCE(${n}) */ * FROM t", {"n": "4), BROADCAST(t"}),
+        (
+            "SELECT * FROM t WHERE name = '${x}' AND id = ${x}",
+            {"x": "1 OR 1=1"},
+        ),
+        (["SELECT 1", "SELECT * FROM t WHERE id = ${id}"], {"id": "2 OR 1=1"}),
+        (
+            ["SELECT '${x}'", "SELECT * FROM t WHERE id = ${x}"],
+            {"x": "1 OR 1=1"},
+        ),
+    ],
+)
+def test_validate_dataproc_sql_variables_rejects_invalid_unquoted_values(
+    query: str | Sequence[str],
+    variables: dict[str, str],
+) -> None:
+    """Rejects unsafe expressions substituted into unquoted Spark SQL code."""
+    with pytest.raises(ValueError, match="Invalid SQL unquoted parameter"):
+        sql_validator.validate_dataproc_sql_variables(variables, query=query)
+
+
+@pytest.mark.parametrize("tbl", ["orders(1)", "orders=1", "   "])
+def test_validate_dataproc_sql_variables_rejects_invalid_backtick_values(
+    tbl: str,
+) -> None:
+    """Rejects invalid characters or whitespace in backticked variables."""
+    with pytest.raises(
+        ValueError, match="Invalid Dataproc SQL identifier variable"
+    ):
+        sql_validator.validate_dataproc_sql_variables(
+            {"tbl": tbl}, query="SELECT * FROM `${tbl}`"
+        )
+
+
+@pytest.mark.parametrize("tbl", ["a..b", ".orders", "orders."])
+def test_validate_dataproc_sql_variables_rejects_empty_backtick_segments(
+    tbl: str,
+) -> None:
+    """Rejects backtick identifiers with empty dot-separated segments."""
+    with pytest.raises(ValueError, match="cannot contain empty segments"):
+        sql_validator.validate_dataproc_sql_variables(
+            {"tbl": tbl}, query="SELECT * FROM `${tbl}`"
+        )
+
+
+@pytest.mark.parametrize(
+    ("query", "variables", "expected_match"),
+    [
+        (
+            "SELECT * FROM `${tbl}`",
+            {"tbl": "é" * 513},
+            "exceeds 1024 UTF-8 bytes",
+        ),
+        (
+            "SELECT * FROM t WHERE col = ${v}",
+            {"v": "a" * 1025},
+            "exceeds 1024 characters",
+        ),
+    ],
+)
+def test_validate_dataproc_sql_variables_rejects_oversized_values(
+    query: str,
+    variables: dict[str, str],
+    expected_match: str,
+) -> None:
+    """Rejects Dataproc SQL values exceeding UTF-8 byte or character limits."""
+    with pytest.raises(ValueError, match=expected_match):
+        sql_validator.validate_dataproc_sql_variables(variables, query=query)
+
+
+@pytest.mark.parametrize(
+    ("query", "variables", "expected_match"),
+    [
+        (
+            "/* ticket: ${t} */ SELECT 1",
+            {"t": "a*/ OR 1=1 /*"},
+            "Invalid Dataproc SQL comment variable",
+        ),
+        (
+            "/* ticket: ${t} */ SELECT 1",
+            {"t": "a/*b"},
+            "Invalid Dataproc SQL comment variable",
+        ),
+        (
+            "SELECT * FROM t WHERE active = 1 /* ticket: ${t} */",
+            {"t": "/* */ OR 1=1 -- "},
+            "Invalid Dataproc SQL comment variable",
+        ),
+        (
+            "/* /${x} */ SELECT * FROM t WHERE id = ${id}",
+            {"x": "*+", "id": "1"},
+            r"nested '/\*\+'",
+        ),
+        (
+            "/* outer /*+ inner */ SELECT * FROM t WHERE id = ${id} */",
+            {"id": "1"},
+            r"nested '/\*\+'",
+        ),
+        (
+            "/* /${a}*${b} */ SELECT 1",
+            {"a": "*", "b": "/ OR 1=1 --"},
+            "formed a block comment delimiter",
+        ),
+    ],
+)
+def test_validate_dataproc_sql_variables_rejects_unsafe_block_comments(
+    query: str,
+    variables: dict[str, str],
+    expected_match: str,
+) -> None:
+    """Rejects unsafe substitutions inside or forming SQL block comments."""
+    with pytest.raises(ValueError, match=expected_match):
+        sql_validator.validate_dataproc_sql_variables(variables, query=query)
+
+
+@pytest.mark.parametrize(
+    ("query", "base_vars"),
+    [
+        ("SELECT 1", {}),
+        (["SELECT 1", "SELECT 2"], {}),
+        ("SELECT * FROM t WHERE id = ${id}", {"id": "1"}),
+    ],
+)
+@pytest.mark.parametrize("bad_val", ["a--b", "a/*b*/c"])
+def test_validate_dataproc_sql_variables_rejects_unreferenced_comment_delims(
+    query: str | Sequence[str],
+    base_vars: dict[str, str],
+    bad_val: str,
+) -> None:
+    """Rejects comment delimiters in variables unreferenced by inline SQL."""
+    variables = {**base_vars, "unused": bad_val}
+
+    with pytest.raises(
+        ValueError, match="Invalid Dataproc SQL variable 'unused'"
+    ):
+        sql_validator.validate_dataproc_sql_variables(variables, query=query)
