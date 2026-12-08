@@ -56,6 +56,7 @@ from orchestration_pipelines_lib.utils.metrics import (
 from orchestration_pipelines_lib.utils.sql_validator import (
     interpolate_bq_query_params,
     validate_bq_destination_table_dict,
+    validate_dataproc_sql_variables,
 )
 from orchestration_pipelines_models.pipeline_v1_model.pipeline_validation import (
     PipelineValidator,
@@ -801,6 +802,46 @@ def _push_failure_output(operator: Any, context: Any) -> None:
         )
 
 
+def _get_mapping_or_attr(container: Any, key: str) -> Any:
+    """Returns ``container[key]`` for mappings or ``getattr`` otherwise."""
+    match container:
+        case None:
+            return None
+
+        case Mapping():
+            return container.get(key)
+
+        case _:
+            return getattr(container, key, None)
+
+
+def _extract_dataproc_sql_variables(
+    operator: Any,
+) -> Mapping[Any, Any] | None:
+    """Extracts Dataproc SQL variables from ``batch`` or ``job`` payloads."""
+    for root_attr, sql_key, vars_key in (
+        ("batch", "spark_sql_batch", "query_variables"),
+        ("job", "spark_sql_job", "script_variables"),
+    ):
+        sql_cfg = _get_mapping_or_attr(
+            getattr(operator, root_attr, None), sql_key
+        )
+        variables = _get_mapping_or_attr(sql_cfg, vars_key)
+        if variables is None:
+            continue
+
+        if not isinstance(variables, Mapping):
+            raise ValueError(
+                f"Dataproc SQL {vars_key} must be a mapping, got "
+                f"{type(variables).__name__}."
+            )
+
+        if variables:
+            return variables
+
+    return None
+
+
 class RuntimeResolutionMixin:
     """Mixin for CEL evaluation, `run_if` skipping, and output harvesting."""
 
@@ -867,6 +908,17 @@ class RuntimeResolutionMixin:
             if updated is not configuration:
                 self.configuration = updated
                 self.__dict__.pop("sql", None)
+        elif (
+            getattr(self, "_op_action_type", None) == ActionExecutionType.SQL
+            and getattr(self, "_op_engine", None)
+            == ActionExecutionEngine.DATAPROC
+        ):
+            variables = _extract_dataproc_sql_variables(self)
+            if variables:
+                validate_dataproc_sql_variables(
+                    variables,
+                    query=getattr(self, "query", None),
+                )
 
         super_pre_execute = getattr(super(), "pre_execute", None)
         if callable(super_pre_execute):

@@ -2705,6 +2705,359 @@ def test_dataproc_existing_cluster_sql_with_params_and_filename(
     )
 
 
+def _create_dataproc_sql_task_for_mode(
+    engine_mode: str,
+    action: DataprocOperatorActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> Any:
+    """Instantiates a Dataproc SQL task for the given ``engine_mode``."""
+    match engine_mode:
+        case "serverless":
+            return create_dataproc_create_batch_operator_task(
+                action, pipeline, dag=sample_dag
+            )
+        case "existing":
+            return dataproc_existing_cluster(action, pipeline, dag=sample_dag)
+        case "ephemeral":
+            dataproc_ephemeral_task(action, dag=sample_dag)
+            return sample_dag.get_task(
+                f"{action.name}.{action.name}_submit_job"
+            )
+        case _:
+            raise KeyError(f"Unsupported Dataproc engine_mode: {engine_mode!r}")
+
+
+def _build_dataproc_jinja_sql_task(
+    engine_mode: str,
+    query: str | None,
+    filename: str | None,
+    variable_names: tuple[str, ...],
+    serverless_sql_action: DataprocOperatorActionModel,
+    existing_cluster_sql_action: DataprocOperatorActionModel,
+    ephemeral_sql_action: DataprocOperatorActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> Any:
+    """Builds a Dataproc SQL task with Jinja template params for pre_execute."""
+    base_actions = {
+        "serverless": serverless_sql_action,
+        "existing": existing_cluster_sql_action,
+        "ephemeral": ephemeral_sql_action,
+    }
+    action = replace(
+        base_actions[engine_mode],
+        query=query,
+        filename=filename,
+        params={
+            name: f"{{{{ dag_run.conf.{name} }}}}" for name in variable_names
+        },
+    )
+    return _create_dataproc_sql_task_for_mode(
+        engine_mode, action, pipeline, sample_dag
+    )
+
+
+@pytest.mark.parametrize("engine_mode", ["serverless", "existing", "ephemeral"])
+@pytest.mark.parametrize(
+    ("query", "filename", "variables"),
+    [
+        (
+            "SELECT * FROM t WHERE name = '${name}' AND id = ${id}",
+            None,
+            {"name": "Dummy Name 2", "id": "2"},
+        ),
+        (
+            None,
+            "gs://bucket/query.sql",
+            {"p1": "Dummy Name 2", "p2": "gs://bucket/data/path"},
+        ),
+    ],
+)
+def test_dataproc_sql_allows_valid_jinja_vars_in_pre_execute(
+    engine_mode: str,
+    query: str | None,
+    filename: str | None,
+    variables: dict[str, str],
+    serverless_sql_action: DataprocOperatorActionModel,
+    existing_cluster_sql_action: DataprocOperatorActionModel,
+    ephemeral_sql_action: DataprocOperatorActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Allows safe Jinja-rendered Dataproc SQL variables across all engines."""
+    task = _build_dataproc_jinja_sql_task(
+        engine_mode,
+        query,
+        filename,
+        tuple(variables),
+        serverless_sql_action,
+        existing_cluster_sql_action,
+        ephemeral_sql_action,
+        pipeline,
+        sample_dag,
+    )
+    context = {
+        "dag_run": types.SimpleNamespace(conf=variables),
+        "params": {},
+    }
+
+    task.render_template_fields(context)
+    task.pre_execute(context)
+
+    if engine_mode == "serverless":
+        assert task.batch["spark_sql_batch"]["query_variables"] == variables
+    else:
+        assert task.job["spark_sql_job"]["script_variables"] == variables
+
+
+@pytest.mark.parametrize("engine_mode", ["serverless", "existing", "ephemeral"])
+@pytest.mark.parametrize(
+    ("query", "filename", "variables", "expected_match"),
+    [
+        (
+            "SELECT * FROM t WHERE name = '${name}' AND id = ${id}",
+            None,
+            {"name": "evil'; DROP TABLE x", "id": "2"},
+            "Invalid Dataproc SQL variable 'name'",
+        ),
+        (
+            "SELECT * FROM t WHERE name = '${name}' AND id = ${id}",
+            None,
+            {"name": "${env:SECRET}", "id": "2"},
+            "Invalid Dataproc SQL variable 'name'",
+        ),
+        (
+            "SELECT * FROM t WHERE name = '${name}' AND id = ${id}",
+            None,
+            {"name": "ok", "id": "2 OR 1=1"},
+            "Invalid SQL unquoted parameter 'id'",
+        ),
+        (
+            None,
+            "gs://bucket/query.sql",
+            {"p1": "evil--x"},
+            "Invalid Dataproc SQL variable 'p1'",
+        ),
+    ],
+)
+def test_dataproc_sql_rejects_unsafe_jinja_vars_in_pre_execute(
+    engine_mode: str,
+    query: str | None,
+    filename: str | None,
+    variables: dict[str, str],
+    expected_match: str,
+    serverless_sql_action: DataprocOperatorActionModel,
+    existing_cluster_sql_action: DataprocOperatorActionModel,
+    ephemeral_sql_action: DataprocOperatorActionModel,
+    pipeline: PipelineModel,
+    sample_dag: DAG,
+) -> None:
+    """Rejects unsafe Jinja-rendered Dataproc SQL variables across engines."""
+    task = _build_dataproc_jinja_sql_task(
+        engine_mode,
+        query,
+        filename,
+        tuple(variables),
+        serverless_sql_action,
+        existing_cluster_sql_action,
+        ephemeral_sql_action,
+        pipeline,
+        sample_dag,
+    )
+    context = {
+        "dag_run": types.SimpleNamespace(conf=variables),
+        "params": {},
+    }
+    task.render_template_fields(context)
+
+    with pytest.raises(ValueError, match=expected_match):
+        task.pre_execute(context)
+
+
+def _build_dataproc_dynamic_sql_task(
+    engine_mode: str,
+    query: str | None,
+    filename: str | None,
+    sample_dag: DAG,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Any:
+    """Builds a Dataproc SQL task with CEL dynamic binding metadata attached."""
+    engine_specs: dict[str, dict[str, Any]] = {
+        "serverless": {
+            "dataprocServerless": {
+                "location": "us-central1",
+                "resourceProfile": {"inline": {"runtimeConfig": {}}},
+            }
+        },
+        "existing": {
+            "dataprocOnGce": {
+                "existingCluster": {
+                    "clusterName": "test-cluster",
+                    "projectId": "p",
+                    "location": "us-central1",
+                }
+            }
+        },
+        "ephemeral": {
+            "dataprocOnGce": {
+                "ephemeralCluster": {
+                    "clusterName": "eph-cluster",
+                    "projectId": "p",
+                    "location": "us-central1",
+                    "resourceProfile": {
+                        "inline": {
+                            "clusterConfig": {
+                                "gceClusterConfig": {"zoneUri": "us-central1-a"}
+                            }
+                        }
+                    },
+                }
+            }
+        },
+    }
+    engine_spec = engine_specs[engine_mode]
+
+    query_spec = (
+        {"path": filename} if filename is not None else {"inline": query}
+    )
+    spec = {
+        "modelVersion": "1.0",
+        "pipelineId": "dp-dyn-hardening-test",
+        "owner": "test-owner",
+        "runner": "airflow",
+        "defaults": {"projectId": "p", "location": "us-central1"},
+        "parameters": {"p": {"type": "string", "default": "1"}},
+        "actions": [
+            {
+                "sql": {
+                    "name": "dp_dyn_sql",
+                    "query": query_spec,
+                    "params": {"p": "${parameters.p}"},
+                    "engine": engine_spec,
+                }
+            }
+        ],
+    }
+    proto = orchestration_pipeline_builder.OrchestrationPipelineBuilder.build(
+        spec
+    )
+    internal_pipeline = v1_model_converter.ConverterV1ToInternal(
+        file_manager.FileManager(gcs_client=MagicMock(), data_root=".")
+    ).convert_to_internal_model(proto)
+    action = internal_pipeline.actions[0]
+    assert isinstance(action, DataprocOperatorActionModel)
+    task = _create_dataproc_sql_task_for_mode(
+        engine_mode, action, internal_pipeline, sample_dag
+    )
+    dag_utils._attach_runtime_metadata(
+        task,
+        action,
+        runtime_resolver.build_runtime_pipeline_context(internal_pipeline),
+    )
+    monkeypatch.setattr(
+        runtime_resolver,
+        "_default_kwargs_builder",
+        action_handler_registry.build_runtime_operator_kwargs,
+    )
+    return task
+
+
+@pytest.mark.parametrize("engine_mode", ["serverless", "existing", "ephemeral"])
+@pytest.mark.parametrize(
+    ("query", "filename", "param_val", "expected_match"),
+    [
+        (
+            "SELECT * FROM t WHERE id = ${p}",
+            None,
+            "2 OR 1=1",
+            "Invalid SQL unquoted parameter 'p'",
+        ),
+        (
+            "SELECT * FROM t WHERE name = '${p}'",
+            None,
+            "{env:SECRET}",
+            "Invalid Dataproc SQL variable 'p'",
+        ),
+        (
+            None,
+            "gs://bucket/query.sql",
+            "evil--x",
+            "Invalid Dataproc SQL variable 'p'",
+        ),
+    ],
+)
+def test_dataproc_sql_rejects_unsafe_dynamic_binding_vars_in_pre_execute(
+    engine_mode: str,
+    query: str | None,
+    filename: str | None,
+    param_val: str,
+    expected_match: str,
+    sample_dag: DAG,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rejects unsafe CEL dynamic-binding Dataproc SQL vars in pre_execute()."""
+    task = _build_dataproc_dynamic_sql_task(
+        engine_mode,
+        query,
+        filename,
+        sample_dag,
+        monkeypatch,
+    )
+    context = {
+        "dag": sample_dag,
+        "dag_run": types.SimpleNamespace(
+            run_id="run_2026_01", conf={"p": param_val}
+        ),
+        "params": {},
+    }
+
+    with pytest.raises(ValueError, match=expected_match):
+        task.pre_execute(context)
+
+
+@pytest.mark.parametrize("engine_mode", ["serverless", "existing", "ephemeral"])
+@pytest.mark.parametrize(
+    ("query", "filename", "param_val"),
+    [
+        ("SELECT * FROM t WHERE id = ${p}", None, "42"),
+        (None, "gs://bucket/query.sql", "Dummy Name 2"),
+    ],
+)
+def test_dataproc_sql_allows_valid_dynamic_binding_vars_in_pre_execute(
+    engine_mode: str,
+    query: str | None,
+    filename: str | None,
+    param_val: str,
+    sample_dag: DAG,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Allows safe CEL dynamic-binding Dataproc SQL vars in pre_execute()."""
+    task = _build_dataproc_dynamic_sql_task(
+        engine_mode,
+        query,
+        filename,
+        sample_dag,
+        monkeypatch,
+    )
+    context = {
+        "dag": sample_dag,
+        "dag_run": types.SimpleNamespace(
+            run_id="run_2026_01", conf={"p": param_val}
+        ),
+        "params": {},
+    }
+
+    task.pre_execute(context)
+
+    if engine_mode == "serverless":
+        assert task.batch["spark_sql_batch"]["query_variables"] == {
+            "p": param_val
+        }
+    else:
+        assert task.job["spark_sql_job"]["script_variables"] == {"p": param_val}
+
+
 @pytest.fixture
 def mock_notebook_gcs_utils():
     """Mocks notebook runner GCS path and upload helpers."""

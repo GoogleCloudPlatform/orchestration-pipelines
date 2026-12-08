@@ -896,44 +896,11 @@ def _validate_dataproc_sql_token(
     return sub
 
 
-def _normalize_dataproc_queries(
-    query: str | Sequence[str] | None,
-) -> list[str]:
-    """Normalizes and validates inline Dataproc SQL query input."""
-    if query is None:
-        return []
-
-    if isinstance(query, str):
-        query = query.strip()
-        return [query] if query else []
-
-    if isinstance(query, Sequence) and not isinstance(
-        query, (bytes, bytearray, memoryview)
-    ):
-        queries: list[str] = []
-        for item in query:
-            if not isinstance(item, str):
-                raise ValueError(
-                    "Dataproc SQL query sequence elements must be str, got "
-                    f"{type(item).__name__}."
-                )
-
-            if item.strip():
-                queries.append(item)
-
-        return queries
-
-    raise ValueError(
-        "Dataproc SQL query must be str, Sequence[str], or None, got "
-        f"{type(query).__name__}."
-    )
-
-
 def _validate_dataproc_inline_query(
     sql: str,
     validated: Mapping[str, str],
     referenced_keys: set[str],
-) -> bool:
+) -> None:
     """Validates Dataproc SQL variables against one inline Spark SQL query."""
     tokens = scan_sql_tokens(sql, dialect=SqlDialect.SPARK_SQL)
     for token in tokens:
@@ -943,7 +910,7 @@ def _validate_dataproc_inline_query(
                 f"{token.kind.value} token."
             )
     if "${" not in sql:
-        return False
+        return
 
     expected_tokens: list[SqlToken] = []
     global_replaced_spans: list[_Span] = []
@@ -1009,15 +976,13 @@ def _validate_dataproc_inline_query(
         for rendered_comment, spans in block_comment_subs:
             _check_dataproc_block_comment_delims(rendered_comment, spans)
 
-    return bool(global_replaced_spans)
-
 
 def validate_dataproc_sql_variables(
     variables: Mapping[Any, Any],
     *,
-    query: str | Sequence[str] | None = None,
+    query: str | None = None,
 ) -> None:
-    r"""Validates Dataproc SQL ``query_variables`` / ``script_variables``.
+    """Validates Dataproc SQL ``query_variables`` / ``script_variables``.
 
     Always validates every variable name and value against baseline safety
     rules, and always rejects empty variable values. When ``query`` has no
@@ -1026,14 +991,13 @@ def validate_dataproc_sql_variables(
     ``gs://`` URIs resolved to ``query_file_uri``), only baseline checks run:
     quote, escape, delimiter, comment, and placeholder injection are blocked,
     but unquoted SQL expressions (such as ``2 OR 1=1``) cannot be detected
-    without inline SQL context. Inline SQL string(s) additionally validate
-    referenced variables per Spark SQL lexical token context, verify
-    full-query nested placeholders and token boundaries, and enforce
+    without inline SQL context. An inline SQL string additionally validates
+    referenced variables per Spark SQL lexical token context, verifies
+    full-query nested placeholders and token boundaries, and enforces
     comment-delimiter checks on unreferenced variables.
 
     Inline lexical validation assumes Spark SQL (``SparkSqlBatch`` /
-    ``SparkSqlJob``, not HiveQL), ``";\n"`` statement joining across
-    ``Sequence[str]`` queries, and default Spark SQL lexer settings.
+    ``SparkSqlJob``, not HiveQL) and default Spark SQL lexer settings.
     Non-default parser flags (such as
     ``spark.sql.parser.escapedStringLiterals=true``, which disables backslash
     escaping in quoted strings, or
@@ -1048,8 +1012,14 @@ def validate_dataproc_sql_variables(
             f"{type(variables).__name__}."
         )
 
-    queries = _normalize_dataproc_queries(query)
-    has_inline_query = bool(queries)
+    if query is not None and not isinstance(query, str):
+        raise ValueError(
+            "Dataproc SQL query must be str or None, got "
+            f"{type(query).__name__}."
+        )
+
+    inline_query = query.strip() if query is not None else ""
+    has_inline_query = bool(inline_query)
     validated: dict[str, str] = {}
     for raw_key, raw_val in variables.items():
         key, val = _validate_dataproc_sql_var_baseline(
@@ -1061,17 +1031,7 @@ def validate_dataproc_sql_variables(
         return
 
     referenced_keys: set[str] = set()
-    if len(queries) == 1:
-        _validate_dataproc_inline_query(queries[0], validated, referenced_keys)
-    else:
-        any_substituted = False
-        for sql in queries:
-            if _validate_dataproc_inline_query(sql, validated, referenced_keys):
-                any_substituted = True
-        if any_substituted:
-            _validate_dataproc_inline_query(
-                ";\n".join(queries), validated, referenced_keys
-            )
+    _validate_dataproc_inline_query(inline_query, validated, referenced_keys)
 
     for key, val in validated.items():
         if key not in referenced_keys and _DATAPROC_REMOTE_COMMENT_RE.search(

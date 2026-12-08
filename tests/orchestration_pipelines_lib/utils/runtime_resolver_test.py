@@ -27,7 +27,7 @@ from typing import Any
 import pytest
 import yaml
 from google.auth import credentials as auth_credentials
-from google.cloud import storage
+from google.cloud import dataproc_v1, storage
 
 from orchestration_pipelines_lib.internal_models import (
     pipeline as internal_pipeline,
@@ -41,6 +41,10 @@ from orchestration_pipelines_lib.utils import (
     runtime_resolver,
     sql_validator,
     versioned_file_manager,
+)
+from orchestration_pipelines_lib.utils.metrics import (
+    ActionExecutionEngine,
+    ActionExecutionType,
 )
 from orchestration_pipelines_lib.utils.runtime_resolver import (
     AirflowSkipException,
@@ -1008,3 +1012,320 @@ def test_validate_bq_dest_dict_allows_scoped_and_numeric_projects(
     }
 
     sql_validator.validate_bq_destination_table_dict(dest)
+
+
+@pytest.mark.parametrize(
+    ("operator", "expected"),
+    [
+        (
+            types.SimpleNamespace(
+                batch={"spark_sql_batch": {"query_variables": {"k": "v"}}}
+            ),
+            {"k": "v"},
+        ),
+        (
+            types.SimpleNamespace(
+                batch=types.SimpleNamespace(
+                    spark_sql_batch=types.SimpleNamespace(
+                        query_variables={"k": "v"}
+                    )
+                )
+            ),
+            {"k": "v"},
+        ),
+        (
+            types.SimpleNamespace(
+                job={"spark_sql_job": {"script_variables": {"k": "v"}}}
+            ),
+            {"k": "v"},
+        ),
+        (
+            types.SimpleNamespace(
+                job=types.SimpleNamespace(
+                    spark_sql_job=types.SimpleNamespace(
+                        script_variables={"k": "v"}
+                    )
+                )
+            ),
+            {"k": "v"},
+        ),
+        (types.SimpleNamespace(batch=None), None),
+        (types.SimpleNamespace(batch={"spark_sql_batch": None}), None),
+        (types.SimpleNamespace(batch={"pyspark_batch": {}}), None),
+        (
+            types.SimpleNamespace(
+                batch={"spark_sql_batch": {"query_variables": {}}}
+            ),
+            None,
+        ),
+        (
+            types.SimpleNamespace(
+                batch=dataproc_v1.Batch(
+                    spark_sql_batch=dataproc_v1.SparkSqlBatch(
+                        query_file_uri="gs://bucket/q.sql",
+                        query_variables={"k": "v"},
+                    )
+                )
+            ),
+            {"k": "v"},
+        ),
+        (
+            types.SimpleNamespace(
+                batch=dataproc_v1.Batch(
+                    pyspark_batch=dataproc_v1.PySparkBatch(
+                        main_python_file_uri="gs://bucket/job.py"
+                    )
+                )
+            ),
+            None,
+        ),
+        (
+            types.SimpleNamespace(
+                job=dataproc_v1.Job(
+                    spark_sql_job=dataproc_v1.SparkSqlJob(
+                        query_file_uri="gs://bucket/q.sql",
+                        script_variables={"k": "42"},
+                    )
+                )
+            ),
+            {"k": "42"},
+        ),
+        (types.SimpleNamespace(), None),
+    ],
+)
+def test_extract_dataproc_sql_variables_handles_dict_and_attr_payloads(
+    operator: Any,
+    expected: dict[str, str] | None,
+) -> None:
+    """Extracts Dataproc SQL variables from dict, attr, and proto payloads."""
+    result = runtime_resolver._extract_dataproc_sql_variables(operator)
+
+    assert (dict(result) if result is not None else None) == expected
+
+
+@pytest.mark.parametrize(
+    ("operator", "expected_match"),
+    [
+        (
+            types.SimpleNamespace(
+                batch={"spark_sql_batch": {"query_variables": [("k", "v")]}}
+            ),
+            "query_variables must be a mapping",
+        ),
+        (
+            types.SimpleNamespace(
+                job={"spark_sql_job": {"script_variables": "bad"}}
+            ),
+            "script_variables must be a mapping",
+        ),
+    ],
+)
+def test_extract_dataproc_sql_variables_rejects_invalid_payloads(
+    operator: Any,
+    expected_match: str,
+) -> None:
+    """Rejects non-mapping Dataproc SQL variable payloads."""
+    with pytest.raises(ValueError, match=expected_match):
+        runtime_resolver._extract_dataproc_sql_variables(operator)
+
+
+class _BaseDataprocSqlOp:
+    """Minimal base operator for Dataproc SQL pre_execute tests."""
+
+    def __init__(
+        self,
+        *,
+        action_type: ActionExecutionType | None = ActionExecutionType.SQL,
+        batch: Any = None,
+        job: Any = None,
+        query: Any = None,
+    ) -> None:
+        self._op_action_type = action_type
+        self._op_engine = ActionExecutionEngine.DATAPROC
+        self.batch = batch
+        self.job = job
+        self.query = query
+        self.super_called = False
+
+    def pre_execute(self, context: Any) -> None:
+        self.super_called = True
+
+
+class _WrappedDataprocSqlOp(
+    runtime_resolver.RuntimeResolutionMixin, _BaseDataprocSqlOp
+):
+    """Minimal RuntimeResolutionMixin operator for Dataproc SQL tests."""
+
+
+@pytest.mark.parametrize(
+    ("batch", "job", "query"),
+    [
+        (
+            dataproc_v1.Batch(
+                spark_sql_batch=dataproc_v1.SparkSqlBatch(
+                    query_variables={"id": "42"},
+                )
+            ),
+            None,
+            "SELECT * FROM t WHERE id = ${id}",
+        ),
+        (
+            dataproc_v1.Batch(
+                spark_sql_batch=dataproc_v1.SparkSqlBatch(
+                    query_file_uri="gs://bucket/query.sql",
+                    query_variables={"p": "Dummy Name 2"},
+                )
+            ),
+            None,
+            None,
+        ),
+        (
+            dataproc_v1.Batch(
+                pyspark_batch=dataproc_v1.PySparkBatch(
+                    main_python_file_uri="gs://bucket/job.py"
+                )
+            ),
+            None,
+            None,
+        ),
+        (
+            None,
+            dataproc_v1.Job(
+                spark_sql_job=dataproc_v1.SparkSqlJob(
+                    script_variables={"id": "42"},
+                )
+            ),
+            "SELECT * FROM t WHERE id = ${id}",
+        ),
+        (
+            None,
+            dataproc_v1.Job(
+                spark_sql_job=dataproc_v1.SparkSqlJob(
+                    query_file_uri="gs://bucket/query.sql",
+                    script_variables={"p": "Dummy Name 2"},
+                )
+            ),
+            None,
+        ),
+    ],
+)
+def test_runtime_resolution_mixin_pre_execute_allows_dataproc_v1_protos(
+    batch: dataproc_v1.Batch | None,
+    job: dataproc_v1.Job | None,
+    query: str | None,
+) -> None:
+    """Validates real dataproc_v1 Batch and Job payloads in pre_execute."""
+    op = _WrappedDataprocSqlOp(batch=batch, job=job, query=query)
+
+    op.pre_execute(_make_ctx())
+
+    assert op.super_called is True
+
+
+@pytest.mark.parametrize(
+    ("batch", "job", "query", "expected_match"),
+    [
+        (
+            dataproc_v1.Batch(
+                spark_sql_batch=dataproc_v1.SparkSqlBatch(
+                    query_variables={"id": "2 OR 1=1"},
+                )
+            ),
+            None,
+            "SELECT * FROM t WHERE id = ${id}",
+            "Invalid SQL unquoted parameter 'id'",
+        ),
+        (
+            dataproc_v1.Batch(
+                spark_sql_batch=dataproc_v1.SparkSqlBatch(
+                    query_file_uri="gs://bucket/query.sql",
+                    query_variables={"p": "evil--x"},
+                )
+            ),
+            None,
+            None,
+            "Invalid Dataproc SQL variable 'p'",
+        ),
+        (
+            None,
+            dataproc_v1.Job(
+                spark_sql_job=dataproc_v1.SparkSqlJob(
+                    script_variables={"id": "2 OR 1=1"},
+                )
+            ),
+            "SELECT * FROM t WHERE id = ${id}",
+            "Invalid SQL unquoted parameter 'id'",
+        ),
+        (
+            None,
+            dataproc_v1.Job(
+                spark_sql_job=dataproc_v1.SparkSqlJob(
+                    query_file_uri="gs://bucket/query.sql",
+                    script_variables={"p": "evil--x"},
+                )
+            ),
+            None,
+            "Invalid Dataproc SQL variable 'p'",
+        ),
+    ],
+)
+def test_runtime_resolution_mixin_pre_execute_rejects_dataproc_v1_protos(
+    batch: dataproc_v1.Batch | None,
+    job: dataproc_v1.Job | None,
+    query: str | None,
+    expected_match: str,
+) -> None:
+    """Rejects unsafe real dataproc_v1 Batch/Job SQL vars before super()."""
+    op = _WrappedDataprocSqlOp(batch=batch, job=job, query=query)
+
+    with pytest.raises(ValueError, match=expected_match):
+        op.pre_execute(_make_ctx())
+
+    assert op.super_called is False
+
+
+@pytest.mark.parametrize("query", ["", "   "])
+def test_runtime_resolution_mixin_pre_execute_blank_query_uses_baseline(
+    query: str,
+) -> None:
+    """Treats blank query strings as missing SQL context in pre_execute."""
+    op = _WrappedDataprocSqlOp(
+        batch={"spark_sql_batch": {"query_variables": {"v": "a--b"}}},
+        query=query,
+    )
+
+    with pytest.raises(ValueError, match="Invalid Dataproc SQL variable 'v'"):
+        op.pre_execute(_make_ctx())
+
+    assert op.super_called is False
+
+
+@pytest.mark.parametrize("bad_query", [123, b"SELECT 1", ["SELECT 1"]])
+def test_runtime_resolution_mixin_pre_execute_rejects_non_str_query(
+    bad_query: Any,
+) -> None:
+    """Rejects non-str Dataproc SQL query payloads before calling super."""
+    op = _WrappedDataprocSqlOp(
+        batch={"spark_sql_batch": {"query_variables": {"v": "ok"}}},
+        query=bad_query,
+    )
+
+    with pytest.raises(ValueError, match="Dataproc SQL query must be str"):
+        op.pre_execute(_make_ctx())
+
+    assert op.super_called is False
+
+
+@pytest.mark.parametrize("action_type", [ActionExecutionType.PYTHON, None])
+def test_runtime_resolution_mixin_pre_execute_skips_non_sql_dataproc(
+    action_type: ActionExecutionType | None,
+) -> None:
+    """Skips Dataproc SQL validation when action type is not SQL."""
+    op = _WrappedDataprocSqlOp(
+        action_type=action_type,
+        batch={"spark_sql_batch": {"query_variables": {"v": "a--b"}}},
+    )
+
+    op.pre_execute(_make_ctx())
+
+    assert op.super_called is True
