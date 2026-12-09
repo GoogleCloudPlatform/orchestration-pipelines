@@ -8,6 +8,52 @@ and this project adheres to
 
 ## [Unreleased] - yyyy-mm-dd
 
+## [1.3.0] - 2026-12-09
+
+### Added
+
+- Runtime parameterization with pipeline-level `parameters`, CEL-based
+  `dynamic_bindings`, conditional execution (`run_if`), and cross-task output
+  harvesting.
+- Runner and Airflow version compatibility schema metadata (`supported_on`) and
+  `RunnerCompatibilityValidator` in `orchestration_pipelines_models`.
+- Structured dbt `invocations` (e.g., `build`, `run`, `test`, `deps`,
+  `run-operation`) and `output_gcs_uri` syncing in `DbtFrameworkSpec`.
+- Dataplex Knowledge Catalog metadata ingestion (`knowledge_catalog`) for dbt
+  actions on Celery workers.
+- Support for `py_files` dependencies and custom, parameterizable
+  `output_uri_prefix` in `NotebookAction`.
+- Configurable `ExponentialBackoffStrategy` (`multiplier` and
+  `randomize_jitter`) for Airflow 3.3+.
+- Support for `impersonation_chain` in `AgentPlatformModelUpload` (`AIAction`).
+
+### Changed
+
+- Updated minimum required Python version to 3.11+.
+- Added full ISO 8601 duration support (e.g., `PT30M`, `P1D`) alongside
+  shorthand durations.
+- **Breaking:** Disallowed timezone suffixes (e.g., `Z`) and offsets in
+  `ScheduleTrigger` `start_time`/`end_time` in favor of the `timezone` field.
+
+### Deprecated
+
+- `select_models` and `tags` in `DbtAirflowExecution` in favor of structured
+  dbt `invocations`.
+
+### Fixed
+
+- Hardened BigQuery SQL execution with execution-time `SqlAction.params`
+  interpolation, lexical placeholder validation, and parse/execution-time
+  `destinationTable` validation.
+- Added execution-time Spark SQL validation for Dataproc SQL variables
+  (`query_variables` and `script_variables`).
+- Enabled native Airflow exponential backoff and `max_retry_delay` for retry
+  policies.
+- Optimized DAG parsing with manifest read retries and normalized relative path
+  resolution in `FileManager`.
+- Enforced full-string regex matching in `PipelineValidator` and fixed
+  repeated-field detection for Protobuf 7.x compatibility.
+
 ## [1.2.1] - 2026-10-12
 
 ### Removed
@@ -167,4 +213,5 @@ and this project adheres to
 [1.1.0]: https://github.com/GoogleCloudPlatform/orchestration-pipelines/compare/v1.0.0...v1.1.0
 [1.2.0]: https://github.com/GoogleCloudPlatform/orchestration-pipelines/compare/v1.1.0...v1.2.0
 [1.2.1]: https://github.com/GoogleCloudPlatform/orchestration-pipelines/compare/v1.2.0...v1.2.1
-[Unreleased]: https://github.com/GoogleCloudPlatform/orchestration-pipelines/compare/v1.2.1...main
+[1.3.0]: https://github.com/GoogleCloudPlatform/orchestration-pipelines/compare/v1.2.1...v1.3.0
+[Unreleased]: https://github.com/GoogleCloudPlatform/orchestration-pipelines/compare/v1.3.0...main

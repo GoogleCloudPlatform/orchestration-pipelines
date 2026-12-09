@@ -128,7 +128,7 @@ inline-quotes = "double"
 
 [tool.commitizen]
 name = "cz_conventional_commits"
-version = "1.2.1"
+version = "1.3.0"
 tag_format = "v$version"
 legacy_tag_formats = ["$version"]
 version_files = [
