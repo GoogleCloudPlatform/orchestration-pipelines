@@ -1716,10 +1716,10 @@ def test_is_field_repeated_supports_is_repeated_and_label(
 def _make_dbt_isolated_action(
     isolated_kwargs=None,
     lineage_kwargs=None,
+    kc_kwargs=None,
     *,
     omit_runtime=False,
     use_airflow_worker=False,
-    dbt_kwargs=None,
 ):
     spec_kwargs = {}
     if use_airflow_worker:
@@ -1738,8 +1738,10 @@ def _make_dbt_isolated_action(
 
     if lineage_kwargs is not None:
         spec_kwargs["lineage"] = DbtLineageConfig(**lineage_kwargs)
-    if dbt_kwargs is not None:
-        spec_kwargs.update(dbt_kwargs)
+    if kc_kwargs is not None:
+        spec_kwargs["knowledge_catalog"] = DbtKnowledgeCatalogConfig(
+            **kc_kwargs
+        )
 
     return Action(
         pipeline=PipelineAction(
@@ -1750,35 +1752,46 @@ def _make_dbt_isolated_action(
 
 
 @pytest.mark.parametrize(
-    ("isolated_kwargs", "lineage_kwargs"),
+    ("isolated_kwargs", "lineage_kwargs", "kc_kwargs"),
     [
-        ({}, None),
-        ({"resources": {"cpu": "1", "memory": "2Gi"}}, {}),
-        ({"resources": {"cpu": "500m"}}, None),
-        ({"resources": {"memory": "1024Mi"}}, None),
+        ({}, None, None),
+        (
+            {"resources": {"cpu": "1", "memory": "2Gi"}},
+            {},
+            {"entry_group": "my-dbt-group"},
+        ),
+        ({"resources": {"cpu": "500m"}}, None, None),
+        ({"resources": {"memory": "1024Mi"}}, None, None),
         (
             {"custom_image_uri": "my-reg.example.com:5000/org/dbt@sha256:abc123"},
             None,
+            None,
         ),
-        ({"custom_image_uri": "gcr.io/my-proj/dbt:{{ ds_nodash }}"}, None),
+        (
+            {"custom_image_uri": "gcr.io/my-proj/dbt:{{ ds_nodash }}"},
+            None,
+            None,
+        ),
         (
             {},
             {
                 "enabled": True, "namespace": "prod-dbt",
                 "transport_type": "gcplineage", "project_id": "p", "location": "eu",
             },
+            {"entry_group": "my-dbt-group"},
         ),
         (
             {},
             {"transport_type": "http", "url": "https://m.example", "endpoint": "api/v1"},
+            None,
         ),
-        ({}, {"url": "http://localhost:5000"}),
-        ({}, {"config_path": "/etc/openlineage/openlineage.yml"}),
-        ({}, {"enabled": False, "transport_type": "http"}),
+        ({}, {"url": "http://localhost:5000"}, None),
+        ({}, {"config_path": "/etc/openlineage/openlineage.yml"}, None),
+        ({}, {"enabled": False, "transport_type": "http"}, None),
     ],
 )
 def test_dbt_isolated_and_lineage_valid_configs_succeed(
-    base_pipeline, isolated_kwargs, lineage_kwargs
+    base_pipeline, isolated_kwargs, lineage_kwargs, kc_kwargs
 ):
     """Tests valid DbtIsolatedExecution and DbtLineageConfig pass validation."""
     kwargs = dict(isolated_kwargs)
@@ -1788,6 +1801,7 @@ def test_dbt_isolated_and_lineage_valid_configs_succeed(
         _make_dbt_isolated_action(
             isolated_kwargs=kwargs,
             lineage_kwargs=lineage_kwargs,
+            kc_kwargs=kc_kwargs,
         )
     )
     PipelineValidator.validate(base_pipeline)
@@ -1836,16 +1850,6 @@ def test_dbt_isolated_and_lineage_valid_configs_succeed(
         (
             {"isolated_kwargs": {"project_directory_path": ""}},
             "isolated.project_directory_path",
-        ),
-        (
-            {
-                "dbt_kwargs": {
-                    "knowledge_catalog": DbtKnowledgeCatalogConfig(
-                        entry_group="my-group"
-                    )
-                }
-            },
-            "knowledge_catalog",
         ),
         (
             {"isolated_kwargs": {"resources": ComputeResources(cpu="0")}},
@@ -1907,7 +1911,6 @@ def test_dbt_isolated_and_lineage_valid_configs_succeed(
         "image_jinja_newline",
         "image_unmatched_brace",
         "missing_project_dir",
-        "isolated_with_kc",
         "cpu_zero",
         "cpu_zero_m",
         "cpu_negative",

@@ -30,7 +30,6 @@ from airflow.models import DAG
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils import (  # noqa: E501
     action_handler_registry,
     dag_utils,
-    runtime_kwargs,
 )
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.retry_resolver import (
     AIRFLOW_3_RETRY_SUPPORTED,
@@ -79,6 +78,7 @@ from orchestration_pipelines_lib.internal_models.actions import (
     DBTActionModel,
     DbtInvocationModel,
     DbtIsolatedExecutionModel,
+    DbtKnowledgeCatalogModel,
     DbtLineageModel,
     DbtLocalExecutionModel,
     EngineModel,
@@ -1372,10 +1372,6 @@ def test_creates_dbt_task_with_knowledge_catalog_default_storage_uri(
     monkeypatch,
 ):
     """Tests knowledge_catalog defaults storage_uri, project_id, and location."""
-    from orchestration_pipelines_lib.internal_models.actions import (
-        DbtKnowledgeCatalogModel,
-    )
-
     monkeypatch.setenv("GCS_BUCKET", "composer-bucket")
     sample_dag.doc_md = json.dumps(
         {
@@ -1419,10 +1415,6 @@ def test_creates_dbt_task_with_knowledge_catalog_custom_options(
     monkeypatch,
 ):
     """Tests knowledge_catalog normalizes custom storage_uri and passes all flags."""
-    from orchestration_pipelines_lib.internal_models.actions import (
-        DbtKnowledgeCatalogModel,
-    )
-
     monkeypatch.delenv("GCS_BUCKET", raising=False)
     action = replace(
         dbt_action_minimal,
@@ -1468,10 +1460,6 @@ def test_creates_dbt_task_with_invalid_knowledge_catalog_storage_uri_fails(
     bad_uri,
 ):
     """Tests create_dbt_task rejects malformed knowledge_catalog storage_uri."""
-    from orchestration_pipelines_lib.internal_models.actions import (
-        DbtKnowledgeCatalogModel,
-    )
-
     action = replace(
         dbt_action_minimal,
         knowledge_catalog=DbtKnowledgeCatalogModel(
@@ -1497,10 +1485,6 @@ def test_creates_dbt_task_with_invalid_output_gcs_uri_fallback_fails(
     monkeypatch,
 ):
     """Tests create_dbt_task validates storage_uri derived from output_gcs_uri."""
-    from orchestration_pipelines_lib.internal_models.actions import (
-        DbtKnowledgeCatalogModel,
-    )
-
     monkeypatch.delenv("GCS_BUCKET", raising=False)
     action = replace(
         dbt_action_minimal,
@@ -1526,10 +1510,6 @@ def test_creates_dbt_task_with_knowledge_catalog_missing_storage_uri_fails(
     monkeypatch,
 ):
     """Tests create_dbt_task fails when no storage_uri, output_gcs_uri, or GCS_BUCKET exists."""
-    from orchestration_pipelines_lib.internal_models.actions import (
-        DbtKnowledgeCatalogModel,
-    )
-
     monkeypatch.delenv("GCS_BUCKET", raising=False)
     action = replace(
         dbt_action_minimal,
@@ -1555,10 +1535,6 @@ def test_creates_dbt_task_with_knowledge_catalog_missing_entry_group_fails(
     sample_dag,
 ):
     """Tests create_dbt_task fails when entry_group is empty."""
-    from orchestration_pipelines_lib.internal_models.actions import (
-        DbtKnowledgeCatalogModel,
-    )
-
     action_no_group = replace(
         dbt_action_minimal,
         knowledge_catalog=DbtKnowledgeCatalogModel(
@@ -1687,6 +1663,7 @@ def test_create_dbt_task_dispatches_to_kubernetes_pod_operator(
         "--log-path",
         "./logs",
     ]
+    assert task.doc_md == json.dumps({"op_action_name": "dbt_k8s_run"})
 
 
 def test_create_kubernetes_dbt_task_resources_timeout_and_output_uris(
@@ -1731,10 +1708,10 @@ def test_create_kubernetes_dbt_task_resources_timeout_and_output_uris(
     assert fallback_env["DBT_OUTPUT_GCS_URI"].endswith("/")
 
 
-def test_create_kubernetes_dbt_task_with_openlineage(
+def test_create_kubernetes_dbt_task_with_openlineage_and_knowledge_catalog(
     dbt_k8s_action_minimal, pipeline, sample_dag, monkeypatch
 ):
-    """Tests KPO dbt task wires OpenLineage env vars and dbt-ol executable."""
+    """Tests KPO dbt task wires OpenLineage, GCS output sync, and GA Knowledge Catalog."""
     monkeypatch.delenv("GCS_BUCKET", raising=False)
     sample_dag.doc_md = json.dumps(
         {"op_bundle": "bundle_1", "op_version": "v123", "op_pipeline": "pipe_1"}
@@ -1746,19 +1723,66 @@ def test_create_kubernetes_dbt_task_with_openlineage(
         lineage=DbtLineageModel(
             enabled=True, namespace="analytics-dbt", transport_type="gcplineage"
         ),
+        knowledge_catalog=DbtKnowledgeCatalogModel(
+            entry_group="analytics-dbt-group",
+            aspects_only=True,
+            skip_bigquery_link=True,
+            include_entry_links=False,
+            async_mode=False,
+        ),
     )
     task = create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
     env_vars = {e.name: e.value for e in task.env_vars}
-    assert env_vars["DBT_OUTPUT_GCS_URI"] == (
+    expected_output_uri = (
         "gs://out-bucket/dbt-outputs/"
         "bundle_1/versions/v123/pipe_1/{{ run_id }}/dbt_k8s_run/"
     )
+    assert env_vars["DBT_OUTPUT_GCS_URI"] == expected_output_uri
+    assert env_vars["DBT_KC_STORAGE_URI"] == (
+        f"{expected_output_uri}dataplex_metadata/"
+    )
+    assert env_vars["DBT_KC_PROJECT_ID"] == "default-gcp-project"
+    assert env_vars["DBT_KC_LOCATION"] == "europe-west1"
+    assert env_vars["DBT_KC_ENTRY_GROUP"] == "analytics-dbt-group"
+    assert json.loads(env_vars["DBT_KC_FLAGS"]) == [
+        "--quiet",
+        "--aspects-only",
+        "--skip-bigquery-link",
+        "--no-include-entry-links",
+    ]
     assert env_vars["OPENLINEAGE_NAMESPACE"] == "analytics-dbt"
     assert env_vars["OPENLINEAGE_DBT_LOGGING"] == "WARNING"
     assert env_vars["OPENLINEAGE__TRANSPORT__TYPE"] == "gcplineage"
     assert env_vars["OPENLINEAGE__TRANSPORT__PROJECT_ID"] == "default-gcp-project"
     assert env_vars["OPENLINEAGE__TRANSPORT__LOCATION"] == "europe-west1"
     assert task.arguments[1:3] == ["dbt-ol", "build"]
+
+
+def test_create_kubernetes_dbt_task_kc_explicit_storage_skips_output_sync(
+    dbt_k8s_action_minimal,
+    pipeline,
+    sample_dag,
+    monkeypatch,
+):
+    """Tests KC with explicit storage_uri and no output_gcs_uri skips target sync."""
+    monkeypatch.delenv("GCS_BUCKET", raising=False)
+    action = replace(
+        dbt_k8s_action_minimal,
+        name="dbt_k8s_kc_only",
+        output_gcs_uri=None,
+        knowledge_catalog=DbtKnowledgeCatalogModel(
+            entry_group="kc-only-group",
+            storage_uri="gs://kc-staging-bucket/metadata",
+        ),
+    )
+    task = create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
+    env_vars = {e.name: e.value for e in task.env_vars}
+    assert "DBT_OUTPUT_GCS_URI" not in env_vars
+    assert env_vars["DBT_KC_STORAGE_URI"] == "gs://kc-staging-bucket/metadata/"
+    assert env_vars["DBT_KC_PROJECT_ID"] == "default-gcp-project"
+    assert env_vars["DBT_KC_LOCATION"] == "europe-west1"
+    assert env_vars["DBT_KC_ENTRY_GROUP"] == "kc-only-group"
+    assert json.loads(env_vars["DBT_KC_FLAGS"]) == ["--quiet", "--async"]
 
 
 def test_create_kubernetes_dbt_task_validation_errors(
@@ -1866,19 +1890,35 @@ def test_kubernetes_dbt_runner_jinja_single_quotes_metachars_and_readonly_cwd(
         "dbt_rc",
         "create_artifacts",
         "upload_rc",
+        "kc_rc",
         "expected_rc",
         "expect_dbt",
         "expect_sync",
+        "expect_kc",
     ),
     [
-        (False, 0, 0, True, 0, 0, True, True),
-        (False, 0, 2, True, 0, 2, True, True),
-        (False, 0, 2, False, 0, 2, True, False),
-        (True, 0, 0, True, 0, 0, True, True),
-        (True, 1, 0, True, 0, 1, False, False),
-        (True, 0, 2, True, 0, 2, True, True),
-        (True, 0, 0, False, 0, 0, True, False),
-        (True, 0, 0, True, 1, 0, True, True),
+        (False, 0, 0, True, 0, 0, 0, True, True, True),
+        (False, 0, 2, True, 0, 0, 2, True, True, True),
+        (False, 0, 2, False, 0, 0, 2, True, False, False),
+        (True, 0, 0, True, 0, 0, 0, True, True, True),
+        (True, 1, 0, True, 0, 0, 1, False, False, False),
+        (True, 0, 2, True, 0, 0, 2, True, True, True),
+        (True, 0, 2, True, 0, 3, 2, True, True, True),
+        (True, 0, 0, True, 0, 3, 3, True, True, True),
+        (True, 0, 0, False, 0, 0, 0, True, False, False),
+        (True, 0, 0, True, 1, 0, 0, True, True, True),
+    ],
+    ids=[
+        "dbt_ok",
+        "dbt_fail_with_artifacts",
+        "dbt_fail_no_stale_artifacts",
+        "ol_ok",
+        "ol_download_fail",
+        "ol_dbt_fail",
+        "ol_dbt_and_kc_fail_dbt_precedence",
+        "ol_kc_fail_only",
+        "ol_no_artifacts_skip_sync_and_kc",
+        "ol_upload_warn_continues_kc",
     ],
 )
 def test_kubernetes_dbt_runner_execution_and_single_upload(
@@ -1892,9 +1932,11 @@ def test_kubernetes_dbt_runner_execution_and_single_upload(
     dbt_rc,
     create_artifacts,
     upload_rc,
+    kc_rc,
     expected_rc,
     expect_dbt,
     expect_sync,
+    expect_kc,
 ):
     """Executes the dbt KPO runner against stub gcloud and dbt/dbt-ol binaries."""
     monkeypatch.delenv("GCS_BUCKET", raising=False)
@@ -1906,6 +1948,10 @@ def test_kubernetes_dbt_runner_execution_and_single_upload(
             DbtLineageModel(enabled=True, namespace="test-ns")
             if use_openlineage
             else None
+        ),
+        knowledge_catalog=DbtKnowledgeCatalogModel(
+            entry_group="test-dbt-group",
+            include_entry_links=False,
         ),
     )
     task = create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
@@ -1929,6 +1975,9 @@ def test_kubernetes_dbt_runner_execution_and_single_upload(
             '    mkdir -p ./target ./logs && echo "stale" > ./target/manifest.json && echo "stale" > ./logs/dbt.log\n'
             f"    exit {download_rc}\n"
             "fi\n"
+            'if [ "$1" = "dataplex" ]; then\n'
+            f"    exit {kc_rc}\n"
+            "fi\n"
             f"exit {upload_rc}\n"
         ),
         dbt_body=(
@@ -1938,7 +1987,10 @@ def test_kubernetes_dbt_runner_execution_and_single_upload(
             f"{artifact_cmd}\n"
             f"exit {dbt_rc}\n"
         ),
-        extra_env={"DBT_OUTPUT_GCS_URI": "gs://out-bucket/outputs/run1/"},
+        extra_env={
+            "DBT_OUTPUT_GCS_URI": "gs://out-bucket/outputs/run1/",
+            "DBT_KC_STORAGE_URI": "gs://out-bucket/outputs/run1/dataplex_metadata/",
+        },
     )
 
     assert proc.returncode == expected_rc
@@ -1964,6 +2016,19 @@ def test_kubernetes_dbt_runner_execution_and_single_upload(
             assert "Warning: Failed to sync dbt artifacts" in proc.stderr
     else:
         assert upload_lines == []
+    assert (
+        any(
+            "gcloud dataplex dbt metadata-jobs create "
+            "--project=default-gcp-project --location=europe-west1 "
+            "--artifacts-path=./target --entry-group=test-dbt-group "
+            "--storage-uri=gs://out-bucket/outputs/run1/dataplex_metadata/ "
+            "--quiet --no-include-entry-links --async" in line
+            for line in lines
+        )
+        is expect_kc
+    )
+    if expect_dbt and not create_artifacts:
+        assert "Skipping Knowledge Catalog metadata ingestion" in proc.stderr
 
 
 def test_kubernetes_dbt_runner_short_circuits_on_invocation_failure(

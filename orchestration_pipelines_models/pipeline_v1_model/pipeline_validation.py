@@ -315,19 +315,6 @@ class PipelineValidator:
         cls, message: Message, path_prefix: str
     ) -> None:
         """Validates cross-field constraints on DbtFrameworkSpec."""
-        if message.WhichOneof("execution") == "isolated" and message.HasField(
-            "knowledge_catalog"
-        ):
-            field_path = (
-                f"{path_prefix}.knowledge_catalog"
-                if path_prefix
-                else "knowledge_catalog"
-            )
-            raise ValueError(
-                f"Error for field '{field_path}': 'knowledge_catalog' is not "
-                "yet supported when executing dbt in isolated mode "
-                "('isolated')."
-            )
         if message.HasField("lineage"):
             lineage = message.lineage
             lineage_enabled = (

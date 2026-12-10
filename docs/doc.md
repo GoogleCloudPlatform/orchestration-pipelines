@@ -292,9 +292,10 @@ Orchestrates third-party transformation frameworks.
         startup).
       - `runtime` (`oneof`, **Required**):
         - `custom_image_uri` (string): Customer-provided container image URI
-          (e.g., Artifact Registry / GCR) bundling `dbt-core`, database
-          adapters (e.g., `dbt-bigquery`), `google-cloud-cli`, and
-          `openlineage-dbt` / `openlineage-python` (when `lineage` is enabled).
+          (e.g., Artifact Registry / GCR) provisioned with `dbt-core`, database
+          adapters (e.g., `dbt-bigquery`), `google-cloud-cli >= 587.0.0` (for
+          GCS sync and GA Knowledge Catalog ingestion), and `openlineage-dbt` +
+          `openlineage-python` (when `lineage` is enabled).
       - `resources` (`ComputeResources`, optional): Compute resource boundaries
         mapped to Kubernetes Pod requests and limits.
         - `cpu` (string, optional): Requested CPU (e.g., `"1"`, `"500m"`,
@@ -336,8 +337,7 @@ Orchestrates third-party transformation frameworks.
         `gcplineage`).
       - `project_id` / `location` (string, optional): Overrides for the
         `gcplineage` transport (default to pipeline `defaults.project_id` and
-        `defaults.location`). When using `gcplineage`, grant the task execution
-        service account `roles/datalineage.producer`.
+        `defaults.location`).
       - `url` (string, optional): Base HTTP URL for the `http` transport
         (**Required** when `transport_type` is `http`).
       - `endpoint` (string, optional): Custom HTTP endpoint path for the `http`
@@ -346,9 +346,9 @@ Orchestrates third-party transformation frameworks.
         (`OPENLINEAGE_CONFIG`), mutually exclusive with inline transport
         fields.
     - `knowledge_catalog` (`DbtKnowledgeCatalogConfig`, optional): Ingests dbt
-      artifacts from `target/` into Dataplex Knowledge Catalog via
-      `gcloud dataplex dbt metadata-jobs create` (requires
-      `gcloud-cli >= 587.0.0` in the Airflow worker environment; see
+      artifacts from `target/` into Dataplex Knowledge Catalog via the GA
+      `gcloud dataplex dbt metadata-jobs create` CLI (requires
+      `gcloud-cli >= 587.0.0`, no `alpha` component needed; see
       [limitations.md](limitations.md)).
       - `entry_group` (string, **Required**): Existing Dataplex entry group
         short ID. Use a dedicated entry group per dbt project because full-sync
@@ -360,25 +360,32 @@ Orchestrates third-party transformation frameworks.
         pipeline `defaults.project_id`).
       - `storage_uri` (string, optional): GCS URI prefix (`gs://...`) for
         staging `dbt_metadata.jsonl` (defaults to
-        `<output_gcs_uri>/dataplex_metadata/`). Ensure the Dataplex service
-        agent (`gcp-sa-dataplex`) has read access to `storage_uri`—especially
-        when relying on the default Composer `GCS_BUCKET` or targeting a
-        different `project_id`—and the worker service account has write access
-        plus `roles/dataplex.metadataJobOwner` along with entry-group /
-        connector-type permissions (e.g., `roles/dataplex.entryGroupOwner` or
-        `roles/dataplex.catalogAdmin`, or least-privilege
-        `roles/dataplex.entryGroupImporter` and `roles/dataplex.entryOwner`),
-        or `roles/dataplex.admin`.
+        `<output_gcs_uri>/dataplex_metadata/`). See **Required IAM Permissions
+        (Knowledge Catalog & OpenLineage)** below for bucket read/write and
+        Dataplex role requirements.
       - `aspects_only` (bool, optional): Pass `--aspects-only` to update only
         observed metadata without creating or deleting entries.
       - `skip_bigquery_link` (bool, optional): Pass `--skip-bigquery-link` to
         skip physical BigQuery table reference links.
       - `include_entry_links` (bool, optional): Emit EntryLink records
-        (defaults to `true`; set to `false` to pass
-        `--no-include-entry-links`).
+        (defaults to `false` when `lineage` is enabled, passing
+        `--no-include-entry-links`, and `true` otherwise).
       - `async_mode` (bool, optional): Pass `--async` to return once Dataplex
         accepts the job (defaults to `true`; set to `false` to wait for
         completion).
+    - **Required IAM Permissions (Knowledge Catalog & OpenLineage):**
+      - Grant the task execution service account
+        `roles/dataplex.metadataJobOwner` along with entry-group /
+        connector-type permissions (e.g., `roles/dataplex.entryGroupOwner` or
+        `roles/dataplex.catalogAdmin`, or least-privilege
+        `roles/dataplex.entryGroupImporter` and `roles/dataplex.entryOwner`),
+        or `roles/dataplex.admin`, to create Dataplex metadata ingestion jobs.
+      - Grant Cloud Storage write permissions (e.g., `roles/storage.objectAdmin`
+        or `storage.objects.create`) on the `output_gcs_uri` / `storage_uri`
+        bucket, and ensure the Dataplex service agent (`gcp-sa-dataplex`) has
+        read access to `storage_uri`.
+      - When using the `gcplineage` OpenLineage transport, grant Data Lineage
+        producer permissions (`roles/datalineage.producer`).
   - `dataform`: Runs Dataform.
     - `dataform_service` (`DataformServiceExecution`, supported on
       `airflow >= 2.9`): Executes via GCP Dataform API.

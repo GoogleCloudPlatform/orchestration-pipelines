@@ -14,7 +14,7 @@
 #
 modelVersion: "1.0"
 pipelineId: "pipeline-dbt-isolated"
-description: "A pipeline that runs dbt in an isolated container using a custom image with OpenLineage."
+description: "A pipeline that runs dbt in an isolated container using a custom image with OpenLineage and Dataplex Knowledge Catalog."
 runner: "airflow"
 owner: "example-owner"
 defaults:
@@ -54,3 +54,8 @@ actions:
             enabled: true
             namespace: "prod-dbt-analytics"
             transportType: "gcplineage"
+          # Optional: requires an existing Dataplex `entryGroup`,
+          # `google-cloud-cli >= 587.0.0` in the custom image, and Dataplex +
+          # GCS IAM permissions.
+          knowledgeCatalog:
+            entryGroup: "prod-dbt-entry-group"

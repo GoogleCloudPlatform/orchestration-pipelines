@@ -1245,7 +1245,8 @@ def test_generate_and_execute_notebook_dynamic_output_uri_prefix_e2e(
 
 def test_generate_dbt_isolated_pipeline(monkeypatch) -> None:
     """Tests that api.validate and api.generate create a KubernetesPodOperator
-    for examples/pipeline-dbt-isolated.yml without parse-time GCS RPCs.
+    for examples/pipeline-dbt-isolated.yml with OpenLineage and Knowledge
+    Catalog without parse-time GCS RPCs.
     """
     example_path = os.path.join(
         _PROJECT_ROOT, "examples/pipeline-dbt-isolated.yml"
@@ -1303,6 +1304,15 @@ def test_generate_dbt_isolated_pipeline(monkeypatch) -> None:
             '[{"arg_count": 18, "extra_args_count": 0, '
             '"vars": {"amount": "DBT_INV_0_VAR_amount"}}]'
         ),
+        "DBT_KC_STORAGE_URI": (
+            "gs://your-bucket-name/dbt-outputs/"
+            "unknown_bundle/versions/unknown_version/pipeline-dbt-isolated/"
+            "{{ run_id }}/dbt-isolated-action/dataplex_metadata/"
+        ),
+        "DBT_KC_PROJECT_ID": "your-gcp-project-id",
+        "DBT_KC_LOCATION": "us-central1",
+        "DBT_KC_ENTRY_GROUP": "prod-dbt-entry-group",
+        "DBT_KC_FLAGS": '["--quiet", "--no-include-entry-links", "--async"]',
         "OPENLINEAGE_NAMESPACE": "prod-dbt-analytics",
         "OPENLINEAGE_DBT_LOGGING": "WARNING",
         "OPENLINEAGE__TRANSPORT__TYPE": "gcplineage",

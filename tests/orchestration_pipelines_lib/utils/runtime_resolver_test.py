@@ -1384,3 +1384,40 @@ def test_consumes_gcp_defaults_dbt_lineage_branches(
         ),
     )
     assert runtime_resolver._consumes_gcp_defaults(action) is expected
+
+
+@pytest.mark.parametrize(
+    ("kc_kwargs", "expected"),
+    [
+        ({"entry_group": "g"}, True),
+        ({"entry_group": "g", "project_id": "p"}, True),
+        ({"entry_group": "g", "location": "us"}, True),
+        ({"entry_group": "g", "project_id": "p", "location": "us"}, False),
+        (None, False),
+    ],
+    ids=["defaults_only", "project_only", "location_only", "both_explicit", "none"],
+)
+def test_consumes_gcp_defaults_dbt_knowledge_catalog_branches(
+    kc_kwargs: dict[str, Any] | None,
+    expected: bool,
+) -> None:
+    """Verifies `_consumes_gcp_defaults` skips reconversion when KC sets project & location."""
+    action = internal_actions.DBTActionModel(
+        name="dbt_step",
+        depends_on=[],
+        execution_timeout=None,
+        trigger_rule="all_success",
+        type="dbt_pipeline",
+        engine="dbt",
+        execution_mode="isolated",
+        source=internal_actions.DbtIsolatedExecutionModel(
+            project_directory_path="gs://bucket/dbt",
+            custom_image_uri="gcr.io/proj/dbt:latest",
+        ),
+        knowledge_catalog=(
+            internal_actions.DbtKnowledgeCatalogModel(**kc_kwargs)
+            if kc_kwargs is not None
+            else None
+        ),
+    )
+    assert runtime_resolver._consumes_gcp_defaults(action) is expected

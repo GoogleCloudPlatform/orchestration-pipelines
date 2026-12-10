@@ -1125,6 +1125,31 @@ class ConverterV1ToInternal:
             location=lineage.location or defaults.location,
         )
 
+    def _convert_dbt_knowledge_catalog(
+        self,
+        dbt: v1_pipeline_protos.DbtFrameworkSpec,
+        defaults: v1_pipeline_protos.Defaults,
+        lineage_enabled: bool,
+    ) -> internal_actions.DbtKnowledgeCatalogModel | None:
+        """Converts DbtKnowledgeCatalogConfig proto message to internal model."""
+        if not dbt.HasField("knowledge_catalog"):
+            return None
+        kc = dbt.knowledge_catalog
+        return internal_actions.DbtKnowledgeCatalogModel(
+            entry_group=kc.entry_group,
+            project_id=kc.project_id or defaults.project_id,
+            location=kc.location or defaults.location,
+            storage_uri=kc.storage_uri or None,
+            aspects_only=kc.aspects_only,
+            skip_bigquery_link=kc.skip_bigquery_link,
+            include_entry_links=(
+                kc.include_entry_links
+                if kc.HasField("include_entry_links")
+                else not lineage_enabled
+            ),
+            async_mode=(kc.async_mode if kc.HasField("async_mode") else True),
+        )
+
     def _convert_pipeline_action(
         self,
         action: v1_pipeline_protos.PipelineAction,
@@ -1146,6 +1171,9 @@ class ConverterV1ToInternal:
             params = dict(action.params) if action.params else None
             lineage = self._convert_dbt_lineage(dbt, defaults)
             lineage_enabled = bool(lineage and lineage.enabled)
+            knowledge_catalog = self._convert_dbt_knowledge_catalog(
+                dbt, defaults, lineage_enabled=lineage_enabled
+            )
             execution_type = dbt.WhichOneof("execution")
             if execution_type == "airflow_worker":
                 if lineage_enabled:
@@ -1169,29 +1197,6 @@ class ConverterV1ToInternal:
                             select=list(airflow_worker.select_models),
                         )
                     ]
-                knowledge_catalog = None
-                if dbt.HasField("knowledge_catalog"):
-                    kc = dbt.knowledge_catalog
-                    knowledge_catalog = (
-                        internal_actions.DbtKnowledgeCatalogModel(
-                            entry_group=kc.entry_group,
-                            project_id=kc.project_id or defaults.project_id,
-                            location=kc.location or defaults.location,
-                            storage_uri=kc.storage_uri or None,
-                            aspects_only=kc.aspects_only,
-                            skip_bigquery_link=kc.skip_bigquery_link,
-                            include_entry_links=(
-                                kc.include_entry_links
-                                if kc.HasField("include_entry_links")
-                                else True
-                            ),
-                            async_mode=(
-                                kc.async_mode
-                                if kc.HasField("async_mode")
-                                else True
-                            ),
-                        )
-                    )
                 return internal_actions.DBTActionModel(
                     **base_kwargs,
                     type="dbt_pipeline",
@@ -1209,12 +1214,6 @@ class ConverterV1ToInternal:
                     lineage=lineage,
                 )
             if execution_type == "isolated":
-                if dbt.HasField("knowledge_catalog"):
-                    raise ValueError(
-                        f"Action {action.name}: 'knowledge_catalog' is not yet "
-                        "supported when executing dbt in isolated mode "
-                        "('isolated')."
-                    )
                 isolated = dbt.isolated
                 runtime_type = isolated.WhichOneof("runtime")
                 if (
@@ -1260,6 +1259,7 @@ class ConverterV1ToInternal:
                     params=params,
                     invocations=invocations,
                     output_gcs_uri=dbt.output_gcs_uri or None,
+                    knowledge_catalog=knowledge_catalog,
                     lineage=lineage,
                 )
             raise ValueError(

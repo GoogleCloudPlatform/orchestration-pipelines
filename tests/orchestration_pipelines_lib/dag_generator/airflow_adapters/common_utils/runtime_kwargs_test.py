@@ -536,13 +536,13 @@ def test_dbt_knowledge_catalog_dynamic_defaults_runtime_binding(
 
 
 def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
-    """Tests KPO dbt resolves dynamic params/OpenLineage defaults and preserves Jinja."""
+    """Tests KPO dbt resolves dynamic params & defaults for KC/OL and preserves Jinja."""
     tasks = _run_pipeline_pre_execute(
         tmp_path,
         monkeypatch,
         """\
         - pipeline:
-            name: dbt_kpo_step
+            name: dbt_kpo_kc_ol
             params: {env: "${parameters.tbl}", run_date: "{{ ds }}"}
             framework:
               dbt:
@@ -557,12 +557,13 @@ def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
                     select: ["model_{{ ds_nodash }}"]
                     target: "tgt_{{ ds_nodash }}"
                     vars: {team: "{{ var.value.team }}"}
+                knowledgeCatalog:
+                  entryGroup: my-kpo-group
                 lineage:
                   enabled: true
         - pipeline:
-            name: dbt_kpo_jinja_only
+            name: dbt_kpo_kc_defaults_only
             executionTimeout: "${parameters.kpo_timeout}"
-            params: {run_date: "{{ ds }}"}
             framework:
               dbt:
                 isolated:
@@ -570,7 +571,22 @@ def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
                   customImageUri: "gcr.io/my-proj/dbt:{{ ds_nodash }}"
                 invocations:
                   - command: run
-                    select: ["only_{{ ds_nodash }}"]
+                    select: ["kc_only_{{ ds_nodash }}"]
+                    vars: {dt: "{{ ds }}"}
+                knowledgeCatalog:
+                  entryGroup: defaults-kc-group
+        - pipeline:
+            name: dbt_kpo_kc_override
+            framework:
+              dbt:
+                isolated:
+                  projectDirectoryPath: gs://dbt-bkt/project_override
+                  customImageUri: gcr.io/my-proj/dbt:latest
+                knowledgeCatalog:
+                  entryGroup: custom-group
+                  projectId: custom-kc-proj
+                  location: asia-east1
+                  storageUri: gs://custom-kc-bkt/meta
         - pipeline:
             name: dbt_kpo_ol_defaults_only
             framework:
@@ -586,7 +602,7 @@ def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
         """,
         parameters_yaml='kpo_timeout: {type: string, default: "300s"}\n',
     )
-    kpo_task = tasks["dbt_kpo_step"]
+    kpo_task = tasks["dbt_kpo_kc_ol"]
     env_map = {e.name: e.value for e in kpo_task.env_vars}
     assert kpo_task.image == "gcr.io/my-proj/dbt:20261022"
     assert kpo_task.container_resources.requests == {
@@ -602,11 +618,23 @@ def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
     assert "run_2026_01" in output_gcs_uri
     assert output_gcs_uri.endswith("/")
     assert "{{ run_id }}" not in output_gcs_uri
+    assert (
+        env_map["DBT_KC_STORAGE_URI"]
+        == f"{output_gcs_uri.rstrip('/')}/dataplex_metadata/"
+    )
+    assert env_map["DBT_KC_PROJECT_ID"] == "resolved-proj"
+    assert env_map["DBT_KC_LOCATION"] == "europe-west1"
+    assert env_map["DBT_KC_ENTRY_GROUP"] == "my-kpo-group"
     assert env_map["OPENLINEAGE_NAMESPACE"] == "test-runtime-binding"
     assert env_map["OPENLINEAGE_DBT_LOGGING"] == "WARNING"
     assert env_map["OPENLINEAGE__TRANSPORT__TYPE"] == "gcplineage"
     assert env_map["OPENLINEAGE__TRANSPORT__PROJECT_ID"] == "resolved-proj"
     assert env_map["OPENLINEAGE__TRANSPORT__LOCATION"] == "europe-west1"
+    assert json.loads(env_map["DBT_KC_FLAGS"]) == [
+        "--quiet",
+        "--no-include-entry-links",
+        "--async",
+    ]
     assert env_map["DBT_INV_0_VAR_env"] == "orders"
     assert env_map["DBT_INV_0_VAR_run_date"] == "2026-10-22"
     assert env_map["DBT_INV_0_VAR_team"] == "analytics"
@@ -640,13 +668,22 @@ def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
     ]
     assert all("{{" not in arg for arg in kpo_task.arguments)
 
-    jinja_only = tasks["dbt_kpo_jinja_only"]
-    jinja_env = {e.name: e.value for e in jinja_only.env_vars}
-    assert jinja_only.execution_timeout == dt.timedelta(seconds=300)
-    assert jinja_env["DBT_INV_0_VAR_run_date"] == "2026-10-22"
-    assert "--select" in jinja_only.arguments[1:]
-    assert "only_20261022" in jinja_only.arguments[1:]
-    assert all("{{" not in arg for arg in jinja_only.arguments)
+    kc_defaults_only = tasks["dbt_kpo_kc_defaults_only"]
+    kc_def_env = {e.name: e.value for e in kc_defaults_only.env_vars}
+    assert kc_defaults_only.execution_timeout == dt.timedelta(seconds=300)
+    assert kc_def_env["DBT_KC_PROJECT_ID"] == "resolved-proj"
+    assert kc_def_env["DBT_KC_LOCATION"] == "europe-west1"
+    assert kc_def_env["DBT_KC_ENTRY_GROUP"] == "defaults-kc-group"
+    assert kc_def_env["DBT_INV_0_VAR_dt"] == "2026-10-22"
+    assert "kc_only_20261022" in kc_defaults_only.arguments[1:]
+    assert all("{{" not in arg for arg in kc_defaults_only.arguments)
+
+    kc_override = tasks["dbt_kpo_kc_override"]
+    kc_ovr_env = {e.name: e.value for e in kc_override.env_vars}
+    assert kc_ovr_env["DBT_KC_PROJECT_ID"] == "custom-kc-proj"
+    assert kc_ovr_env["DBT_KC_LOCATION"] == "asia-east1"
+    assert kc_ovr_env["DBT_KC_ENTRY_GROUP"] == "custom-group"
+    assert kc_ovr_env["DBT_KC_STORAGE_URI"] == "gs://custom-kc-bkt/meta/"
 
     ol_defaults_only = tasks["dbt_kpo_ol_defaults_only"]
     ol_env = {e.name: e.value for e in ol_defaults_only.env_vars}

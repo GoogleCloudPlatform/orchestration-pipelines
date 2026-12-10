@@ -496,8 +496,10 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertFalse(default_kc.HasField("include_entry_links"))
         self.assertFalse(default_kc.HasField("async_mode"))
 
-    def test_build_action_dbt_isolated_with_lineage(self):
-        """Tests DBT isolated execution action with OpenLineage."""
+    def test_build_action_dbt_isolated_with_lineage_and_knowledge_catalog(
+        self,
+    ):
+        """Tests DBT isolated execution action with OpenLineage and Knowledge Catalog."""
         pipeline_def = self._get_valid_pipeline_def(
             actions=[
                 {
@@ -523,6 +525,9 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                     "transportType": "gcplineage",
                                     "projectId": "lineage-proj",
                                     "location": "europe-west1",
+                                },
+                                "knowledgeCatalog": {
+                                    "entryGroup": "prod-dbt-group",
                                 },
                             }
                         },
@@ -584,6 +589,8 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertEqual(full_dbt.lineage.transport_type, "gcplineage")
         self.assertEqual(full_dbt.lineage.project_id, "lineage-proj")
         self.assertEqual(full_dbt.lineage.location, "europe-west1")
+        self.assertTrue(full_dbt.HasField("knowledge_catalog"))
+        self.assertEqual(full_dbt.knowledge_catalog.entry_group, "prod-dbt-group")
 
         http_dbt = pipeline.actions[1].pipeline.framework.dbt
         self.assertFalse(http_dbt.isolated.HasField("resources"))

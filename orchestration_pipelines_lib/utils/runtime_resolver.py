@@ -555,7 +555,8 @@ def _consumes_gcp_defaults(action_model: Any) -> bool:
     ):
         return True
     if isinstance(action_model, DBTActionModel):
-        if action_model.knowledge_catalog is not None:
+        kc = action_model.knowledge_catalog
+        if kc is not None and not (kc.project_id and kc.location):
             return True
         lineage = action_model.lineage
         if lineage and lineage.enabled and not lineage.config_path:

@@ -125,3 +125,67 @@ def test_dbt_kpo_runner_run_lifecycle(
         ]
         if upload_rc:
             assert "Warning: Failed to sync dbt artifacts" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("create_manifest", "dbt_rc", "kc_rc", "expected_rc"),
+    [
+        (True, 0, 0, 0),
+        (True, 0, 3, 3),
+        (True, 2, 3, 2),
+        (False, 0, 0, 0),
+    ],
+    ids=["kc_ok", "kc_fail", "dbt_rc_precedence", "missing_manifest_warn"],
+)
+def test_dbt_kpo_runner_knowledge_catalog(
+    create_manifest, dbt_rc, kc_rc, expected_rc, capsys
+):
+    """Tests Knowledge Catalog ingestion and missing-manifest warning in-process."""
+    calls: list[list[str]] = []
+
+    def _fake_run(cmd, *, cwd, check=False):
+        calls.append(cmd)
+        if cmd[0] == "dbt":
+            if create_manifest:
+                (Path(cwd) / "target").mkdir(parents=True, exist_ok=True)
+                (Path(cwd) / "target/manifest.json").write_text("{}", encoding="utf-8")
+            return subprocess.CompletedProcess(cmd, dbt_rc)
+        if cmd[:3] == ["gcloud", "dataplex", "dbt"]:
+            return subprocess.CompletedProcess(cmd, kc_rc)
+        return subprocess.CompletedProcess(cmd, 0)
+
+    environ = {
+        "DBT_PROJECT_GCS_PATH": "gs://bkt/proj",
+        "DBT_KPO_PLAN": json.dumps([{"arg_count": 2, "extra_args_count": 0, "vars": {}}]),
+        "DBT_KC_PROJECT_ID": "kc-proj",
+        "DBT_KC_LOCATION": "us-central1",
+        "DBT_KC_ENTRY_GROUP": "kc-grp",
+        "DBT_KC_STORAGE_URI": "gs://bkt/meta/",
+        "DBT_KC_FLAGS": json.dumps(["--quiet", "--async"]),
+    }
+
+    with patch.object(dbt_kpo_runner.subprocess, "run", side_effect=_fake_run):
+        rc = dbt_kpo_runner.run(["dbt", "build"], environ)
+
+    assert rc == expected_rc
+    if create_manifest:
+        assert calls[-1] == [
+            "gcloud",
+            "dataplex",
+            "dbt",
+            "metadata-jobs",
+            "create",
+            "--project=kc-proj",
+            "--location=us-central1",
+            "--artifacts-path=./target",
+            "--entry-group=kc-grp",
+            "--storage-uri=gs://bkt/meta/",
+            "--quiet",
+            "--async",
+        ]
+    else:
+        assert len(calls) == 2
+        assert (
+            "Warning: Skipping Knowledge Catalog metadata ingestion"
+            in capsys.readouterr().err
+        )

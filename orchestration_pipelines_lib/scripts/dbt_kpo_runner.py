@@ -110,7 +110,35 @@ def run(argv: Sequence[str], environ: Mapping[str, str]) -> int:
                         file=sys.stderr,
                     )
 
-        return dbt_rc
+        kc_rc = 0
+        if "DBT_KC_ENTRY_GROUP" in environ:
+            if os.path.isfile(os.path.join(workdir, "target/manifest.json")):
+                kc_cmd = [
+                    "gcloud",
+                    "dataplex",
+                    "dbt",
+                    "metadata-jobs",
+                    "create",
+                    f"--project={environ['DBT_KC_PROJECT_ID']}",
+                    f"--location={environ['DBT_KC_LOCATION']}",
+                    "--artifacts-path=./target",
+                    f"--entry-group={environ['DBT_KC_ENTRY_GROUP']}",
+                    f"--storage-uri={environ['DBT_KC_STORAGE_URI']}",
+                    *json.loads(environ.get("DBT_KC_FLAGS", "[]")),
+                ]
+                kc_rc = subprocess.run(
+                    kc_cmd,
+                    cwd=workdir,
+                    check=False,
+                ).returncode
+            else:
+                print(
+                    "Warning: Skipping Knowledge Catalog metadata ingestion: "
+                    "./target/manifest.json not found.",
+                    file=sys.stderr,
+                )
+
+        return dbt_rc or kc_rc
 
 
 if __name__ == "__main__":

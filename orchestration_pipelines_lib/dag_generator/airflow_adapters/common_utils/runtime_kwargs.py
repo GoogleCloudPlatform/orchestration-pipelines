@@ -150,6 +150,60 @@ def _parse_pyspark_args(args: Sequence[Any]) -> dict[str, str]:
     return parsed
 
 
+def _resolve_dbt_knowledge_catalog_config(
+    action: DBTActionModel,
+    defaults: Any = None,
+    *,
+    output_gcs_uri: str | None = None,
+) -> dict[str, Any] | None:
+    """Validates and resolves Knowledge Catalog config for a dbt action."""
+    if not action.knowledge_catalog:
+        return None
+
+    catalog_config = action.knowledge_catalog
+    if not catalog_config.entry_group:
+        raise ValueError("Knowledge Catalog ingestion requires 'entry_group'.")
+    raw_storage_uri = catalog_config.storage_uri
+    if not raw_storage_uri:
+        if output_gcs_uri:
+            raw_storage_uri = f"{output_gcs_uri.rstrip('/')}/dataplex_metadata/"
+        else:
+            raise ValueError(
+                "Knowledge Catalog ingestion requires 'storage_uri', "
+                "'output_gcs_uri', or the GCS_BUCKET environment "
+                "variable to be set."
+            )
+
+    if not raw_storage_uri.startswith("gs://"):
+        raise ValueError(
+            f"Invalid Knowledge Catalog storage_uri: {raw_storage_uri!r}"
+        )
+    remainder = raw_storage_uri.removeprefix("gs://").rstrip("/")
+    bucket = remainder.split("/", 1)[0]
+    if not bucket or any(ch.isspace() for ch in bucket):
+        raise ValueError(
+            f"Invalid Knowledge Catalog storage_uri: {raw_storage_uri!r}"
+        )
+    storage_uri = f"gs://{remainder}/"
+
+    cloud_default = getattr(defaults, "cloudDefault", None)
+    project_id = catalog_config.project_id or getattr(
+        cloud_default, "project", ""
+    )
+    location = catalog_config.location or getattr(cloud_default, "region", "")
+
+    return {
+        "project_id": project_id,
+        "location": location,
+        "entry_group": catalog_config.entry_group,
+        "storage_uri": storage_uri,
+        "aspects_only": catalog_config.aspects_only,
+        "skip_bigquery_link": catalog_config.skip_bigquery_link,
+        "include_entry_links": catalog_config.include_entry_links,
+        "async_mode": catalog_config.async_mode,
+    }
+
+
 def build_dbt_op_kwargs(
     action: DBTActionModel,
     defaults: Any = None,
@@ -171,55 +225,11 @@ def build_dbt_op_kwargs(
     if output_gcs_uri:
         op_kwargs["output_gcs_uri"] = output_gcs_uri
 
-    if action.knowledge_catalog:
-        catalog_config = action.knowledge_catalog
-        if not catalog_config.entry_group:
-            raise ValueError(
-                "Knowledge Catalog ingestion requires 'entry_group'."
-            )
-        raw_storage_uri = catalog_config.storage_uri
-        if not raw_storage_uri:
-            if output_gcs_uri:
-                raw_storage_uri = (
-                    f"{output_gcs_uri.rstrip('/')}/dataplex_metadata/"
-                )
-            else:
-                raise ValueError(
-                    "Knowledge Catalog ingestion requires 'storage_uri', "
-                    "'output_gcs_uri', or the GCS_BUCKET environment "
-                    "variable to be set."
-                )
-
-        if not raw_storage_uri.startswith("gs://"):
-            raise ValueError(
-                f"Invalid Knowledge Catalog storage_uri: {raw_storage_uri!r}"
-            )
-        remainder = raw_storage_uri.removeprefix("gs://").rstrip("/")
-        bucket = remainder.split("/", 1)[0]
-        if not bucket or any(ch.isspace() for ch in bucket):
-            raise ValueError(
-                f"Invalid Knowledge Catalog storage_uri: {raw_storage_uri!r}"
-            )
-        storage_uri = f"gs://{remainder}/"
-
-        cloud_default = getattr(defaults, "cloudDefault", None)
-        project_id = catalog_config.project_id or getattr(
-            cloud_default, "project", ""
-        )
-        location = catalog_config.location or getattr(
-            cloud_default, "region", ""
-        )
-
-        op_kwargs["knowledge_catalog"] = {
-            "project_id": project_id,
-            "location": location,
-            "entry_group": catalog_config.entry_group,
-            "storage_uri": storage_uri,
-            "aspects_only": catalog_config.aspects_only,
-            "skip_bigquery_link": catalog_config.skip_bigquery_link,
-            "include_entry_links": catalog_config.include_entry_links,
-            "async_mode": catalog_config.async_mode,
-        }
+    knowledge_catalog_config = _resolve_dbt_knowledge_catalog_config(
+        action, defaults, output_gcs_uri=output_gcs_uri
+    )
+    if knowledge_catalog_config:
+        op_kwargs["knowledge_catalog"] = knowledge_catalog_config
     return op_kwargs
 
 
@@ -340,6 +350,22 @@ def _build_dbt_kpo_invocation_args(
     return [executable, *cli_args]
 
 
+def _build_dbt_kpo_knowledge_catalog_flags(
+    knowledge_catalog_config: Mapping[str, Any],
+) -> list[str]:
+    """Builds CLI flags for `gcloud dataplex dbt metadata-jobs create`."""
+    flags = ["--quiet"]
+    if knowledge_catalog_config.get("aspects_only"):
+        flags.append("--aspects-only")
+    if knowledge_catalog_config.get("skip_bigquery_link"):
+        flags.append("--skip-bigquery-link")
+    if knowledge_catalog_config.get("include_entry_links") is False:
+        flags.append("--no-include-entry-links")
+    if knowledge_catalog_config.get("async_mode", True):
+        flags.append("--async")
+    return flags
+
+
 def _extract_kpo_env_dict(env_vars: Any) -> dict[str, str]:
     """Extracts a `{name: value}` dict from KPO `env_vars`."""
     if isinstance(env_vars, Mapping):
@@ -393,6 +419,9 @@ def build_dbt_kpo_env_and_args(
             "Expected DbtIsolatedExecutionModel for isolated "
             f"execution, got {type(action.source).__name__}."
         )
+    knowledge_catalog_config = _resolve_dbt_knowledge_catalog_config(
+        action, defaults, output_gcs_uri=output_gcs_uri
+    )
     lineage_env_vars = _build_dbt_kpo_lineage_env_vars(
         action.lineage, defaults, default_namespace=default_namespace
     )
@@ -405,6 +434,14 @@ def build_dbt_kpo_env_and_args(
     }
     if output_gcs_uri:
         env_vars["DBT_OUTPUT_GCS_URI"] = f"{output_gcs_uri.rstrip('/')}/"
+    if knowledge_catalog_config:
+        env_vars["DBT_KC_STORAGE_URI"] = knowledge_catalog_config["storage_uri"]
+        env_vars["DBT_KC_PROJECT_ID"] = knowledge_catalog_config["project_id"]
+        env_vars["DBT_KC_LOCATION"] = knowledge_catalog_config["location"]
+        env_vars["DBT_KC_ENTRY_GROUP"] = knowledge_catalog_config["entry_group"]
+        env_vars["DBT_KC_FLAGS"] = json.dumps(
+            _build_dbt_kpo_knowledge_catalog_flags(knowledge_catalog_config)
+        )
     env_vars.update(lineage_env_vars)
 
     invocations = action.invocations or [DbtInvocationModel(command="run")]
