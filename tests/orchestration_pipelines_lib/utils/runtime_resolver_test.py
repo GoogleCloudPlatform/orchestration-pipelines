@@ -30,6 +30,9 @@ from google.auth import credentials as auth_credentials
 from google.cloud import dataproc_v1, storage
 
 from orchestration_pipelines_lib.internal_models import (
+    actions as internal_actions,
+)
+from orchestration_pipelines_lib.internal_models import (
     pipeline as internal_pipeline,
 )
 from orchestration_pipelines_lib.internal_models.converters import (
@@ -1329,3 +1332,55 @@ def test_runtime_resolution_mixin_pre_execute_skips_non_sql_dataproc(
     op.pre_execute(_make_ctx())
 
     assert op.super_called is True
+
+
+@pytest.mark.parametrize(
+    ("lineage_kwargs", "expected"),
+    [
+        ({"enabled": True}, True),
+        ({"enabled": True, "transport_type": "gcplineage"}, True),
+        ({"enabled": True, "transport_type": "gcplineage", "project_id": "p"}, True),
+        ({"enabled": True, "transport_type": "gcplineage", "location": "us"}, True),
+        (
+            {
+                "enabled": True,
+                "transport_type": "gcplineage",
+                "project_id": "p",
+                "location": "us",
+            },
+            False,
+        ),
+        (
+            {"enabled": True, "transport_type": "http", "url": "https://m.example"},
+            False,
+        ),
+        ({"enabled": True, "url": "https://m.example"}, False),
+        ({"enabled": True, "config_path": "/etc/openlineage.yml"}, False),
+        ({"enabled": False}, False),
+        (None, False),
+    ],
+)
+def test_consumes_gcp_defaults_dbt_lineage_branches(
+    lineage_kwargs: dict[str, Any] | None,
+    expected: bool,
+) -> None:
+    """Verifies `_consumes_gcp_defaults` routing across all dbt lineage modes."""
+    action = internal_actions.DBTActionModel(
+        name="dbt_step",
+        depends_on=[],
+        execution_timeout=None,
+        trigger_rule="all_success",
+        type="dbt_pipeline",
+        engine="dbt",
+        execution_mode="isolated",
+        source=internal_actions.DbtIsolatedExecutionModel(
+            project_directory_path="gs://bucket/dbt",
+            custom_image_uri="gcr.io/proj/dbt:latest",
+        ),
+        lineage=(
+            internal_actions.DbtLineageModel(**lineage_kwargs)
+            if lineage_kwargs is not None
+            else None
+        ),
+    )
+    assert runtime_resolver._consumes_gcp_defaults(action) is expected

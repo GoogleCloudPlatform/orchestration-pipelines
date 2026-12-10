@@ -37,6 +37,7 @@ from orchestration_pipelines_lib.internal_models.actions import (
     DBTActionModel,
     DbtInvocationModel,
     DbtIsolatedExecutionModel,
+    DbtLineageModel,
     DbtLocalExecutionModel,
 )
 from orchestration_pipelines_lib.utils import file_manager, sql_validator
@@ -535,7 +536,7 @@ def test_dbt_knowledge_catalog_dynamic_defaults_runtime_binding(
 
 
 def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
-    """Tests KPO dbt resolves dynamic params and preserves Jinja-rendered fields."""
+    """Tests KPO dbt resolves dynamic params/OpenLineage defaults and preserves Jinja."""
     tasks = _run_pipeline_pre_execute(
         tmp_path,
         monkeypatch,
@@ -556,6 +557,8 @@ def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
                     select: ["model_{{ ds_nodash }}"]
                     target: "tgt_{{ ds_nodash }}"
                     vars: {team: "{{ var.value.team }}"}
+                lineage:
+                  enabled: true
         - pipeline:
             name: dbt_kpo_jinja_only
             executionTimeout: "${parameters.kpo_timeout}"
@@ -568,6 +571,18 @@ def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
                 invocations:
                   - command: run
                     select: ["only_{{ ds_nodash }}"]
+        - pipeline:
+            name: dbt_kpo_ol_defaults_only
+            framework:
+              dbt:
+                isolated:
+                  projectDirectoryPath: "gs://dbt-bkt/projects/{{ ds }}"
+                  customImageUri: "gcr.io/my-proj/dbt:{{ ds_nodash }}"
+                invocations:
+                  - command: run
+                    select: ["defaults_{{ ds_nodash }}"]
+                lineage:
+                  enabled: true
         """,
         parameters_yaml='kpo_timeout: {type: string, default: "300s"}\n',
     )
@@ -587,6 +602,11 @@ def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
     assert "run_2026_01" in output_gcs_uri
     assert output_gcs_uri.endswith("/")
     assert "{{ run_id }}" not in output_gcs_uri
+    assert env_map["OPENLINEAGE_NAMESPACE"] == "test-runtime-binding"
+    assert env_map["OPENLINEAGE_DBT_LOGGING"] == "WARNING"
+    assert env_map["OPENLINEAGE__TRANSPORT__TYPE"] == "gcplineage"
+    assert env_map["OPENLINEAGE__TRANSPORT__PROJECT_ID"] == "resolved-proj"
+    assert env_map["OPENLINEAGE__TRANSPORT__LOCATION"] == "europe-west1"
     assert env_map["DBT_INV_0_VAR_env"] == "orders"
     assert env_map["DBT_INV_0_VAR_run_date"] == "2026-10-22"
     assert env_map["DBT_INV_0_VAR_team"] == "analytics"
@@ -603,7 +623,7 @@ def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
         }
     ]
     assert kpo_task.arguments[1:] == [
-        "dbt",
+        "dbt-ol",
         "build",
         "--project-dir",
         ".",
@@ -627,6 +647,15 @@ def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
     assert "--select" in jinja_only.arguments[1:]
     assert "only_20261022" in jinja_only.arguments[1:]
     assert all("{{" not in arg for arg in jinja_only.arguments)
+
+    ol_defaults_only = tasks["dbt_kpo_ol_defaults_only"]
+    ol_env = {e.name: e.value for e in ol_defaults_only.env_vars}
+    assert ol_env["OPENLINEAGE_DBT_LOGGING"] == "WARNING"
+    assert ol_env["OPENLINEAGE__TRANSPORT__PROJECT_ID"] == "resolved-proj"
+    assert ol_env["OPENLINEAGE__TRANSPORT__LOCATION"] == "europe-west1"
+    assert ol_defaults_only.arguments[1:3] == ["dbt-ol", "run"]
+    assert "defaults_20261022" in ol_defaults_only.arguments[1:]
+    assert all("{{" not in arg for arg in ol_defaults_only.arguments)
 
 
 def test_dbt_kpo_env_and_args_all_invocations():
@@ -803,6 +832,114 @@ def test_build_k8s_container_resources(resources, expected):
         assert built.requests == expected
         assert built.limits == expected
         assert built.requests is not built.limits
+
+
+def test_dbt_kpo_openlineage_non_lineage_commands_use_plain_dbt():
+    """Tests non-lineage dbt commands use plain dbt when OpenLineage is enabled."""
+    action = DBTActionModel(
+        name="dbt_kpo_ol", depends_on=[], execution_timeout=None,
+        trigger_rule="all_success", type="dbt_pipeline", engine="dbt",
+        execution_mode="isolated",
+        source=DbtIsolatedExecutionModel(
+            project_directory_path="gs://bkt/dbt_proj/",
+            custom_image_uri="gcr.io/proj/dbt:1.0",
+        ),
+        lineage=DbtLineageModel(enabled=True, namespace="ol-ns"),
+        invocations=[
+            DbtInvocationModel(command=cmd, macro="m" if cmd == "run-operation" else None)
+            for cmd in ("deps", "compile", "run-operation", "build", "freshness")
+        ],
+    )
+    ol_env, ol_args = runtime_kwargs.build_dbt_kpo_env_and_args(action)
+    pos, execs = 1, []
+    for entry in json.loads(ol_env["DBT_KPO_PLAN"]):
+        execs.append(ol_args[pos])
+        pos += entry["arg_count"]
+    assert execs == ["dbt", "dbt", "dbt", "dbt-ol", "dbt-ol"]
+
+
+@pytest.mark.parametrize(
+    ("lineage_kwargs", "expected_extra"),
+    [
+        (None, None),
+        ({"enabled": False}, None),
+        (
+            {"enabled": True},
+            {
+                "OPENLINEAGE_NAMESPACE": "pipe-ns",
+                "OPENLINEAGE__TRANSPORT__TYPE": "gcplineage",
+                "OPENLINEAGE__TRANSPORT__PROJECT_ID": "def-proj",
+                "OPENLINEAGE__TRANSPORT__LOCATION": "def-loc",
+            },
+        ),
+        (
+            {
+                "enabled": True, "namespace": "custom-ns",
+                "transport_type": "gcplineage", "project_id": "ovr-proj",
+                "location": "asia-northeast1",
+            },
+            {
+                "OPENLINEAGE_NAMESPACE": "custom-ns",
+                "OPENLINEAGE__TRANSPORT__TYPE": "gcplineage",
+                "OPENLINEAGE__TRANSPORT__PROJECT_ID": "ovr-proj",
+                "OPENLINEAGE__TRANSPORT__LOCATION": "asia-northeast1",
+            },
+        ),
+        (
+            {
+                "enabled": True, "transport_type": "http",
+                "url": "https://marquez.example.com", "endpoint": "api/v1/lineage",
+            },
+            {
+                "OPENLINEAGE_NAMESPACE": "pipe-ns",
+                "OPENLINEAGE__TRANSPORT__TYPE": "http",
+                "OPENLINEAGE__TRANSPORT__URL": "https://marquez.example.com",
+                "OPENLINEAGE__TRANSPORT__ENDPOINT": "api/v1/lineage",
+            },
+        ),
+        (
+            {"enabled": True, "namespace": "cfg-ns", "config_path": "/etc/ol.yml"},
+            {"OPENLINEAGE_NAMESPACE": "cfg-ns", "OPENLINEAGE_CONFIG": "/etc/ol.yml"},
+        ),
+    ],
+    ids=["none", "disabled", "gcp_defaults", "gcp_overrides", "http", "config_path"],
+)
+def test_build_dbt_kpo_lineage_env_vars_matrix(lineage_kwargs, expected_extra):
+    """Tests OpenLineage env var mapping across transports, overrides, and disabled."""
+    defaults = types.SimpleNamespace(
+        cloudDefault=types.SimpleNamespace(project="def-proj", region="def-loc")
+    )
+    lineage = DbtLineageModel(**lineage_kwargs) if lineage_kwargs is not None else None
+    expected = (
+        {"OPENLINEAGE_DBT_LOGGING": "WARNING", **expected_extra}
+        if expected_extra is not None
+        else {}
+    )
+    assert (
+        runtime_kwargs._build_dbt_kpo_lineage_env_vars(
+            lineage, defaults, default_namespace="pipe-ns"
+        )
+        == expected
+    )
+
+
+@pytest.mark.parametrize(
+    ("transport_type", "match"),
+    [
+        ("http", "requires 'url'"),
+        ("kafka", "Unsupported OpenLineage transport_type"),
+    ],
+    ids=["http_missing_url", "unsupported_transport"],
+)
+def test_build_dbt_kpo_lineage_env_vars_errors(transport_type, match):
+    """Tests invalid OpenLineage transport configurations raise ValueError."""
+    defaults = types.SimpleNamespace(
+        cloudDefault=types.SimpleNamespace(project="def-proj", region="def-loc")
+    )
+    with pytest.raises(ValueError, match=match):
+        runtime_kwargs._build_dbt_kpo_lineage_env_vars(
+            DbtLineageModel(enabled=True, transport_type=transport_type), defaults
+        )
 
 
 def test_trigger_pipeline_vertex_ai_and_airflow_task_runtime_binding(

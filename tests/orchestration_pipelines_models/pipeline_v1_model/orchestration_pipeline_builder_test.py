@@ -496,8 +496,8 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertFalse(default_kc.HasField("include_entry_links"))
         self.assertFalse(default_kc.HasField("async_mode"))
 
-    def test_build_action_dbt_isolated(self):
-        """Tests DBT isolated execution action."""
+    def test_build_action_dbt_isolated_with_lineage(self):
+        """Tests DBT isolated execution action with OpenLineage."""
         pipeline_def = self._get_valid_pipeline_def(
             actions=[
                 {
@@ -517,6 +517,31 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                 "invocations": [
                                     {"command": "build", "failFast": True}
                                 ],
+                                "lineage": {
+                                    "enabled": True,
+                                    "namespace": "prod-dbt",
+                                    "transportType": "gcplineage",
+                                    "projectId": "lineage-proj",
+                                    "location": "europe-west1",
+                                },
+                            }
+                        },
+                    }
+                },
+                {
+                    "pipeline": {
+                        "name": "dbt_isolated_http_lineage",
+                        "framework": {
+                            "dbt": {
+                                "isolated": {
+                                    "projectDirectoryPath": "dbt_project",
+                                    "customImageUri": "us-docker.pkg.dev/proj/repo/dbt:1.0",
+                                },
+                                "lineage": {
+                                    "transportType": "http",
+                                    "url": "https://marquez.example.com",
+                                    "endpoint": "api/v1/lineage",
+                                },
                             }
                         },
                     }
@@ -553,9 +578,24 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         )
         self.assertEqual(full_dbt.isolated.resources.cpu, "2")
         self.assertEqual(full_dbt.isolated.resources.memory, "4Gi")
+        self.assertTrue(full_dbt.HasField("lineage"))
+        self.assertTrue(full_dbt.lineage.enabled)
+        self.assertEqual(full_dbt.lineage.namespace, "prod-dbt")
+        self.assertEqual(full_dbt.lineage.transport_type, "gcplineage")
+        self.assertEqual(full_dbt.lineage.project_id, "lineage-proj")
+        self.assertEqual(full_dbt.lineage.location, "europe-west1")
 
-        minimal_dbt = pipeline.actions[1].pipeline.framework.dbt
+        http_dbt = pipeline.actions[1].pipeline.framework.dbt
+        self.assertFalse(http_dbt.isolated.HasField("resources"))
+        self.assertFalse(http_dbt.lineage.HasField("enabled"))
+        self.assertEqual(http_dbt.lineage.transport_type, "http")
+        self.assertEqual(http_dbt.lineage.url, "https://marquez.example.com")
+        self.assertEqual(http_dbt.lineage.endpoint, "api/v1/lineage")
+
+        minimal_dbt = pipeline.actions[2].pipeline.framework.dbt
+        self.assertEqual(minimal_dbt.WhichOneof("execution"), "isolated")
         self.assertFalse(minimal_dbt.isolated.HasField("resources"))
+        self.assertFalse(minimal_dbt.HasField("lineage"))
 
     def test_build_action_dataform(self):
         """Tests Dataform action."""

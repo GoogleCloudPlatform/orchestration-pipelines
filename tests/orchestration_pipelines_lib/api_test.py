@@ -1303,10 +1303,15 @@ def test_generate_dbt_isolated_pipeline(monkeypatch) -> None:
             '[{"arg_count": 18, "extra_args_count": 0, '
             '"vars": {"amount": "DBT_INV_0_VAR_amount"}}]'
         ),
+        "OPENLINEAGE_NAMESPACE": "prod-dbt-analytics",
+        "OPENLINEAGE_DBT_LOGGING": "WARNING",
+        "OPENLINEAGE__TRANSPORT__TYPE": "gcplineage",
+        "OPENLINEAGE__TRANSPORT__PROJECT_ID": "your-gcp-project-id",
+        "OPENLINEAGE__TRANSPORT__LOCATION": "us-central1",
     }
 
     assert dbt_task.arguments[1:] == [
-        "dbt",
+        "dbt-ol",
         "build",
         "--project-dir",
         ".",

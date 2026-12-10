@@ -25,13 +25,17 @@ constraints, and temporary limitations of `orchestration-pipelines`.
   project when `aspects_only` is `false`), and the Dataplex service agent
   (`gcp-sa-dataplex`) must have read access to `storage_uri` (especially when
   using the default Composer `GCS_BUCKET` or targeting another `project_id`).
-- **dbt Isolated Execution (`isolated`):** No default production Google-managed
-  dbt executor image (`managed_runtime`) is published yet, so
-  `isolated.custom_image_uri` is required and must bundle `dbt-core`, database
-  adapters (e.g., `dbt-bigquery`), and `google-cloud-cli`. Workload
+- **dbt Isolated Execution (`isolated`) & OpenLineage (`lineage`):** No default
+  production Google-managed dbt executor image (`managed_runtime`) is published
+  yet, so `isolated.custom_image_uri` is required and must bundle `dbt-core`,
+  database adapters (e.g., `dbt-bigquery`), `google-cloud-cli`, and (when
+  `lineage` is enabled) `openlineage-dbt` and `openlineage-python` (with the
+  `gcplineage` extra for Google Cloud Data Lineage). Workload
   `impersonation_chain`, `knowledge_catalog` metadata ingestion, and
   `outputs.<action>.metadata` harvesting (`run_id`, `successful_actions`,
-  `failed_actions`) are not yet supported on isolated execution.
+  `failed_actions`) are not yet supported on isolated execution. OpenLineage
+  (`lineage`) is currently supported only with `isolated` execution, not
+  `airflow_worker`.
 
 ## 2. Feature Limitations
 

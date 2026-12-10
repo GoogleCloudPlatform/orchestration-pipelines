@@ -1085,6 +1085,46 @@ class ConverterV1ToInternal:
             for inv in invocations_proto
         ]
 
+    def _convert_dbt_lineage(
+        self,
+        dbt: v1_pipeline_protos.DbtFrameworkSpec,
+        defaults: v1_pipeline_protos.Defaults,
+    ) -> internal_actions.DbtLineageModel | None:
+        """Converts DbtLineageConfig proto message to internal model."""
+        if not dbt.HasField("lineage"):
+            return None
+        lineage = dbt.lineage
+        enabled = lineage.enabled if lineage.HasField("enabled") else True
+        if not enabled:
+            return internal_actions.DbtLineageModel(enabled=False)
+
+        if lineage.config_path:
+            return internal_actions.DbtLineageModel(
+                enabled=True,
+                namespace=lineage.namespace or None,
+                config_path=lineage.config_path,
+            )
+
+        transport_type = lineage.transport_type or (
+            "http" if lineage.url else "gcplineage"
+        )
+        if transport_type == "http":
+            return internal_actions.DbtLineageModel(
+                enabled=True,
+                namespace=lineage.namespace or None,
+                transport_type="http",
+                url=lineage.url or None,
+                endpoint=lineage.endpoint or None,
+            )
+
+        return internal_actions.DbtLineageModel(
+            enabled=True,
+            namespace=lineage.namespace or None,
+            transport_type="gcplineage",
+            project_id=lineage.project_id or defaults.project_id,
+            location=lineage.location or defaults.location,
+        )
+
     def _convert_pipeline_action(
         self,
         action: v1_pipeline_protos.PipelineAction,
@@ -1103,15 +1143,23 @@ class ConverterV1ToInternal:
                     action.name,
                     action.labels,
                 )
+            params = dict(action.params) if action.params else None
+            lineage = self._convert_dbt_lineage(dbt, defaults)
+            lineage_enabled = bool(lineage and lineage.enabled)
             execution_type = dbt.WhichOneof("execution")
             if execution_type == "airflow_worker":
+                if lineage_enabled:
+                    raise ValueError(
+                        f"Action {action.name}: OpenLineage ('lineage') is "
+                        "only supported when executing dbt in isolated mode "
+                        "('isolated')."
+                    )
                 airflow_worker = dbt.airflow_worker
                 if airflow_worker.select_models and dbt.invocations:
                     raise ValueError(
                         f"Action {action.name}: 'select_models' and "
                         "'invocations' are mutually exclusive in DBT action."
                     )
-                params = dict(action.params) if action.params else None
                 if dbt.invocations:
                     invocations = self._convert_dbt_invocations(dbt.invocations)
                 else:
@@ -1158,6 +1206,7 @@ class ConverterV1ToInternal:
                     invocations=invocations,
                     output_gcs_uri=dbt.output_gcs_uri or None,
                     knowledge_catalog=knowledge_catalog,
+                    lineage=lineage,
                 )
             if execution_type == "isolated":
                 if dbt.HasField("knowledge_catalog"):
@@ -1184,7 +1233,6 @@ class ConverterV1ToInternal:
                         cpu=isolated.resources.cpu or None,
                         memory=isolated.resources.memory or None,
                     )
-                params = dict(action.params) if action.params else None
                 resolved_project_path = self.file_manager.resolve_path(
                     isolated.project_directory_path
                 )
@@ -1212,6 +1260,7 @@ class ConverterV1ToInternal:
                     params=params,
                     invocations=invocations,
                     output_gcs_uri=dbt.output_gcs_uri or None,
+                    lineage=lineage,
                 )
             raise ValueError(
                 f"Action {action.name}: Unknown or missing DBT execution "

@@ -168,6 +168,10 @@ class PipelineValidator:
             == orchestration_pipeline_pb2.DbtIsolatedExecution.DESCRIPTOR
         ):
             cls._validate_dbt_isolated_execution(message, path_prefix)
+        elif (
+            descriptor == orchestration_pipeline_pb2.DbtLineageConfig.DESCRIPTOR
+        ):
+            cls._validate_dbt_lineage_config(message, path_prefix)
 
     @classmethod
     def _validate_field_constraints(
@@ -324,6 +328,23 @@ class PipelineValidator:
                 "yet supported when executing dbt in isolated mode "
                 "('isolated')."
             )
+        if message.HasField("lineage"):
+            lineage = message.lineage
+            lineage_enabled = (
+                lineage.enabled if lineage.HasField("enabled") else True
+            )
+            if (
+                lineage_enabled
+                and message.WhichOneof("execution") != "isolated"
+            ):
+                field_path = (
+                    f"{path_prefix}.lineage" if path_prefix else "lineage"
+                )
+                raise ValueError(
+                    f"Error for field '{field_path}': OpenLineage "
+                    "('lineage') is only supported when executing dbt in "
+                    "isolated mode ('isolated')."
+                )
 
     @classmethod
     def _validate_dbt_isolated_execution(
@@ -345,6 +366,58 @@ class PipelineValidator:
                 f"Error for field '{_field_path('custom_image_uri')}': "
                 "field is required and cannot be an empty string."
             )
+
+    @classmethod
+    def _validate_dbt_lineage_config(
+        cls, message: Message, path_prefix: str
+    ) -> None:
+        """Validates transport-specific field constraints on DbtLineageConfig."""
+
+        def _field_path(field_name: str) -> str:
+            return f"{path_prefix}.{field_name}" if path_prefix else field_name
+
+        if message.HasField("enabled") and not message.enabled:
+            return
+
+        if message.config_path:
+            for conflict in (
+                "transport_type",
+                "url",
+                "endpoint",
+                "project_id",
+                "location",
+            ):
+                if getattr(message, conflict):
+                    raise ValueError(
+                        f"Error for field '{_field_path(conflict)}': "
+                        f"'{conflict}' cannot be combined with 'config_path'."
+                    )
+            return
+
+        transport_type = message.transport_type or (
+            "http" if message.url else "gcplineage"
+        )
+        if transport_type == "http":
+            if not message.url:
+                raise ValueError(
+                    f"Error for field '{_field_path('url')}': 'url' is "
+                    "required when transport_type is 'http'."
+                )
+            for unsupported in ("project_id", "location"):
+                if getattr(message, unsupported):
+                    raise ValueError(
+                        f"Error for field '{_field_path(unsupported)}': "
+                        f"'{unsupported}' is only supported when "
+                        "transport_type is 'gcplineage'."
+                    )
+        elif transport_type == "gcplineage":
+            for unsupported in ("url", "endpoint"):
+                if getattr(message, unsupported):
+                    raise ValueError(
+                        f"Error for field '{_field_path(unsupported)}': "
+                        f"'{unsupported}' is only supported when "
+                        "transport_type is 'http'."
+                    )
 
     @staticmethod
     def find_field(descriptor: Descriptor, name: str) -> FieldDescriptor | None:

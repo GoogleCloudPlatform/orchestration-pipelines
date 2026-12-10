@@ -47,9 +47,11 @@ from orchestration_pipelines_models.pipeline_v1_model.protos.orchestration_pipel
     BigQueryEngine,
     ComputeResources,
     DataIngestionAction,
+    DbtAirflowExecution,
     DbtFrameworkSpec,
     DbtIsolatedExecution,
     DbtKnowledgeCatalogConfig,
+    DbtLineageConfig,
     Defaults,
     ExecutionConfig,
     ExponentialBackoffStrategy,
@@ -1713,20 +1715,32 @@ def test_is_field_repeated_supports_is_repeated_and_label(
 
 def _make_dbt_isolated_action(
     isolated_kwargs=None,
+    lineage_kwargs=None,
     *,
     omit_runtime=False,
+    use_airflow_worker=False,
     dbt_kwargs=None,
 ):
-    defaults = {
-        "project_directory_path": "dbt_project",
-    }
-    if not omit_runtime:
-        defaults["custom_image_uri"] = "us-docker.pkg.dev/proj/repo/dbt:1.0"
-    if isolated_kwargs is not None:
-        defaults.update(isolated_kwargs)
-    spec_kwargs = {"isolated": DbtIsolatedExecution(**defaults)}
+    spec_kwargs = {}
+    if use_airflow_worker:
+        spec_kwargs["airflow_worker"] = DbtAirflowExecution(
+            project_directory_path="dbt_project",
+        )
+    else:
+        defaults = {
+            "project_directory_path": "dbt_project",
+        }
+        if not omit_runtime:
+            defaults["custom_image_uri"] = "us-docker.pkg.dev/proj/repo/dbt:1.0"
+        if isolated_kwargs is not None:
+            defaults.update(isolated_kwargs)
+        spec_kwargs["isolated"] = DbtIsolatedExecution(**defaults)
+
+    if lineage_kwargs is not None:
+        spec_kwargs["lineage"] = DbtLineageConfig(**lineage_kwargs)
     if dbt_kwargs is not None:
         spec_kwargs.update(dbt_kwargs)
+
     return Action(
         pipeline=PipelineAction(
             name="dbt_isolated_step",
@@ -1736,23 +1750,45 @@ def _make_dbt_isolated_action(
 
 
 @pytest.mark.parametrize(
-    "isolated_kwargs",
+    ("isolated_kwargs", "lineage_kwargs"),
     [
-        {},
-        {"resources": {"cpu": "1", "memory": "2Gi"}},
-        {"resources": {"cpu": "500m"}},
-        {"resources": {"memory": "1024Mi"}},
-        {"custom_image_uri": "my-reg.example.com:5000/org/dbt@sha256:abc123"},
-        {"custom_image_uri": "gcr.io/my-proj/dbt:{{ ds_nodash }}"},
+        ({}, None),
+        ({"resources": {"cpu": "1", "memory": "2Gi"}}, {}),
+        ({"resources": {"cpu": "500m"}}, None),
+        ({"resources": {"memory": "1024Mi"}}, None),
+        (
+            {"custom_image_uri": "my-reg.example.com:5000/org/dbt@sha256:abc123"},
+            None,
+        ),
+        ({"custom_image_uri": "gcr.io/my-proj/dbt:{{ ds_nodash }}"}, None),
+        (
+            {},
+            {
+                "enabled": True, "namespace": "prod-dbt",
+                "transport_type": "gcplineage", "project_id": "p", "location": "eu",
+            },
+        ),
+        (
+            {},
+            {"transport_type": "http", "url": "https://m.example", "endpoint": "api/v1"},
+        ),
+        ({}, {"url": "http://localhost:5000"}),
+        ({}, {"config_path": "/etc/openlineage/openlineage.yml"}),
+        ({}, {"enabled": False, "transport_type": "http"}),
     ],
 )
-def test_dbt_isolated_valid_configs_succeed(base_pipeline, isolated_kwargs):
-    """Tests valid DbtIsolatedExecution configs pass validation."""
+def test_dbt_isolated_and_lineage_valid_configs_succeed(
+    base_pipeline, isolated_kwargs, lineage_kwargs
+):
+    """Tests valid DbtIsolatedExecution and DbtLineageConfig pass validation."""
     kwargs = dict(isolated_kwargs)
     if "resources" in kwargs:
         kwargs["resources"] = ComputeResources(**kwargs["resources"])
     base_pipeline.actions.append(
-        _make_dbt_isolated_action(isolated_kwargs=kwargs)
+        _make_dbt_isolated_action(
+            isolated_kwargs=kwargs,
+            lineage_kwargs=lineage_kwargs,
+        )
     )
     PipelineValidator.validate(base_pipeline)
 
@@ -1899,6 +1935,76 @@ def test_dbt_isolated_invalid_configs_fail(
             + "'"
         ),
     ):
+        PipelineValidator.validate(base_pipeline)
+
+
+def test_dbt_lineage_disabled_on_airflow_worker_succeeds(base_pipeline):
+    """Tests explicitly disabled lineage on airflow_worker passes validation."""
+    base_pipeline.actions.append(
+        _make_dbt_isolated_action(
+            lineage_kwargs={"enabled": False}, use_airflow_worker=True
+        )
+    )
+    PipelineValidator.validate(base_pipeline)
+
+
+@pytest.mark.parametrize(
+    ("lineage_kwargs", "use_worker", "match"),
+    [
+        ({}, True, r"dbt\.lineage':.*only supported when executing dbt in isolated mode"),
+        ({"transport_type": "kafka"}, False, r"dbt\.lineage\.transport_type"),
+        ({"url": "ftp://invalid.example.com"}, False, r"dbt\.lineage\.url"),
+        ({"url": "https:///"}, False, r"dbt\.lineage\.url"),
+        ({"url": "http://?foo"}, False, r"dbt\.lineage\.url"),
+        ({"url": "https://u:p@m.example"}, False, r"dbt\.lineage\.url"),
+        ({"transport_type": "http"}, False, r"dbt\.lineage\.url.*required when transport_type is 'http'"),
+        (
+            {"transport_type": "http", "url": "https://m.example", "project_id": "p"},
+            False,
+            r"dbt\.lineage\.project_id.*only supported when transport_type is 'gcplineage'",
+        ),
+        (
+            {"transport_type": "http", "url": "https://m.example", "location": "us"},
+            False,
+            r"dbt\.lineage\.location.*only supported when transport_type is 'gcplineage'",
+        ),
+        (
+            {"transport_type": "gcplineage", "url": "https://m.example"},
+            False,
+            r"dbt\.lineage\.url.*only supported when transport_type is 'http'",
+        ),
+        (
+            {"transport_type": "gcplineage", "endpoint": "api/v1"},
+            False,
+            r"dbt\.lineage\.endpoint.*only supported when transport_type is 'http'",
+        ),
+        (
+            {"config_path": "/etc/ol.yml", "transport_type": "gcplineage"},
+            False,
+            r"dbt\.lineage\.transport_type.*cannot be combined with 'config_path'",
+        ),
+        (
+            {"config_path": "/etc/ol.yml", "url": "https://m.example"},
+            False,
+            r"dbt\.lineage\.url.*cannot be combined with 'config_path'",
+        ),
+    ],
+    ids=[
+        "worker", "bad_transport", "url_ftp", "url_empty", "url_query",
+        "url_userinfo", "http_no_url", "http_proj", "http_loc",
+        "gcp_url", "gcp_endpoint", "cfg_transport", "cfg_url",
+    ],
+)
+def test_dbt_lineage_invalid_configs_fail(
+    base_pipeline, lineage_kwargs, use_worker, match
+):
+    """Tests invalid DbtLineageConfig combinations fail validation."""
+    base_pipeline.actions.append(
+        _make_dbt_isolated_action(
+            lineage_kwargs=lineage_kwargs, use_airflow_worker=use_worker
+        )
+    )
+    with pytest.raises(ValueError, match=match):
         PipelineValidator.validate(base_pipeline)
 
 

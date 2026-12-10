@@ -632,6 +632,10 @@ message DbtFrameworkSpec {
   // Catalog via `gcloud dataplex dbt metadata-jobs create` (requires
   // gcloud-cli 587.0.0+).
   DbtKnowledgeCatalogConfig knowledge_catalog = 5;
+  // Optional OpenLineage configuration for emitting lineage events during dbt
+  // execution via the `dbt-ol` wrapper (currently supported on isolated
+  // container execution).
+  DbtLineageConfig lineage = 6;
 }
 
 // Configuration for ingesting dbt artifacts into Google Cloud Knowledge Catalog
@@ -669,6 +673,44 @@ message DbtKnowledgeCatalogConfig {
   // Whether to pass `--async` and return once Dataplex accepts the job
   // instead of waiting for completion. Defaults to true when omitted.
   optional bool async_mode = 8;
+}
+
+// Configuration for emitting OpenLineage events during dbt execution via the
+// `dbt-ol` wrapper (openlineage-dbt and openlineage-python).
+message DbtLineageConfig {
+  // Whether OpenLineage emission via `dbt-ol` is enabled.
+  // Defaults to true when the `lineage` block is present.
+  optional bool enabled = 1;
+  // Logical OpenLineage namespace (sets `OPENLINEAGE_NAMESPACE`).
+  // Defaults to the pipeline ID when omitted.
+  string namespace = 2;
+  // OpenLineage transport/backend type (sets `OPENLINEAGE__TRANSPORT__TYPE`).
+  // Supported values: "gcplineage" (Google Cloud Data Lineage API) or "http"
+  // (generic HTTP OpenLineage backend). When omitted, infers "http" if `url`
+  // is set and defaults to "gcplineage" otherwise.
+  string transport_type = 3 [
+    (pipeline_models.validation.regex) = "^(gcplineage|http)$"
+  ];
+  // Google Cloud project ID for the `gcplineage` transport
+  // (sets `OPENLINEAGE__TRANSPORT__PROJECT_ID`).
+  // Defaults to pipeline defaults.project_id when omitted.
+  string project_id = 4;
+  // Google Cloud location/region for the `gcplineage` transport
+  // (sets `OPENLINEAGE__TRANSPORT__LOCATION`).
+  // Defaults to pipeline defaults.location when omitted.
+  string location = 5;
+  // OpenLineage backend URL for the `http` transport
+  // (sets `OPENLINEAGE__TRANSPORT__URL`). Required when transport_type is "http".
+  string url = 6 [
+    (pipeline_models.validation.regex) = "^https?://[^/\\s@?#]+(?:/[^\\s]*)?$"
+  ];
+  // Optional HTTP endpoint path for the `http` transport
+  // (sets `OPENLINEAGE__TRANSPORT__ENDPOINT`, e.g., "api/v1/lineage").
+  string endpoint = 7;
+  // Optional path to an OpenLineage YAML config file inside the container or
+  // dbt project (sets `OPENLINEAGE_CONFIG`). Mutually exclusive with inline
+  // transport fields.
+  string config_path = 8;
 }
 
 message DataformFrameworkSpec {
@@ -722,8 +764,9 @@ message DbtIsolatedExecution {
   string project_directory_path = 1 [(pipeline_models.validation.is_required) = true];
   oneof runtime {
     // Customer-provided container image URI (e.g., Artifact Registry / GCR)
-    // containing dbt-core, database adapters (e.g., dbt-bigquery), and
-    // gcloud-cli.
+    // containing dbt-core, database adapters (e.g., dbt-bigquery),
+    // gcloud-cli, and openlineage-dbt / openlineage-python (when lineage is
+    // enabled).
     string custom_image_uri = 3 [
       (pipeline_models.validation.regex) = "^(?:[a-z0-9]+(?:[_-][a-z0-9]+)*\\.)+[a-z]{2,}(?::[0-9]+)?/(?:\\{\\{[^}\\r\\n]+\\}\\}|[^\\s{}])+$"
     ];

@@ -301,9 +301,15 @@ def create_kubernetes_dbt_task(
 
         isolated_source = action.source
         output_gcs_uri = _resolve_dbt_output_gcs_uri(action, dag)
+        default_namespace = (
+            getattr(getattr(pipeline, "metadata", None), "pipelineId", None)
+            or "dbt"
+        )
         env_vars, arguments = runtime_kwargs.build_dbt_kpo_env_and_args(
             action,
+            pipeline.defaults,
             output_gcs_uri=output_gcs_uri,
+            default_namespace=default_namespace,
         )
         container_resources = runtime_kwargs.build_k8s_container_resources(
             isolated_source.resources

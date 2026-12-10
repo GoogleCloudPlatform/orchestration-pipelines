@@ -241,6 +241,25 @@ class DbtKnowledgeCatalogModel:
 
 
 @dataclass
+class DbtLineageModel:
+    """Configuration for emitting OpenLineage events via dbt-ol."""
+
+    enabled: bool = True
+    namespace: str | None = None
+    transport_type: Literal["gcplineage", "http"] | None = None
+    project_id: str | None = None
+    location: str | None = None
+    url: str | None = None
+    endpoint: str | None = None
+    config_path: str | None = None
+
+    @property
+    def resolved_transport_type(self) -> Literal["gcplineage", "http"]:
+        """Returns the effective transport type, inferring 'http' from `url`."""
+        return self.transport_type or ("http" if self.url else "gcplineage")
+
+
+@dataclass
 class DBTActionModel(ActionBaseModel):
     """Action model for DBT pipelines."""
 
@@ -252,6 +271,7 @@ class DBTActionModel(ActionBaseModel):
     invocations: list[DbtInvocationModel] | None = None
     output_gcs_uri: str | None = None
     knowledge_catalog: DbtKnowledgeCatalogModel | None = None
+    lineage: DbtLineageModel | None = None
 
 
 @dataclass

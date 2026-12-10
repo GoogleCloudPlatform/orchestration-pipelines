@@ -41,6 +41,7 @@ from orchestration_pipelines_lib.internal_models.actions import (
     DBTActionModel,
     DbtInvocationModel,
     DbtIsolatedExecutionModel,
+    DbtLineageModel,
     OrchestrationPipelineActionModel,
     PythonScriptActionModel,
     PythonVirtualenvActionModel,
@@ -224,6 +225,9 @@ def build_dbt_op_kwargs(
 
 DBT_KPO_RUNNER_CMDS = ("python3", "-c")
 _DBT_KPO_VAR_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
+# Non-execution dbt commands run plain `dbt` even when OpenLineage is enabled
+# to avoid unnecessary `dbt-ol` wrapper overhead.
+_DBT_NON_LINEAGE_COMMANDS = frozenset({"deps", "compile", "run-operation"})
 
 
 @functools.lru_cache(maxsize=1)
@@ -234,6 +238,53 @@ def _load_dbt_kpo_runner_script() -> str:
         .joinpath("dbt_kpo_runner.py")
         .read_text(encoding="utf-8")
     )
+
+
+def _build_dbt_kpo_lineage_env_vars(
+    lineage: DbtLineageModel | None,
+    defaults: Any = None,
+    *,
+    default_namespace: str = "dbt",
+) -> dict[str, str]:
+    """Builds OpenLineage environment variables for a dbt KPO pod.
+
+    Sets `OPENLINEAGE_DBT_LOGGING=WARNING` to reduce `dbt-ol` log verbosity.
+    """
+    if not lineage or not lineage.enabled:
+        return {}
+
+    env_vars: dict[str, str] = {
+        "OPENLINEAGE_NAMESPACE": lineage.namespace or default_namespace,
+        "OPENLINEAGE_DBT_LOGGING": "WARNING",
+    }
+
+    if lineage.config_path:
+        env_vars["OPENLINEAGE_CONFIG"] = lineage.config_path
+        return env_vars
+
+    transport_type = lineage.resolved_transport_type
+    env_vars["OPENLINEAGE__TRANSPORT__TYPE"] = transport_type
+
+    if transport_type == "gcplineage":
+        cloud_default = getattr(defaults, "cloudDefault", None)
+        project_id = lineage.project_id or getattr(cloud_default, "project", "")
+        location = lineage.location or getattr(cloud_default, "region", "")
+        if project_id:
+            env_vars["OPENLINEAGE__TRANSPORT__PROJECT_ID"] = project_id
+        if location:
+            env_vars["OPENLINEAGE__TRANSPORT__LOCATION"] = location
+    elif transport_type == "http":
+        if not lineage.url:
+            raise ValueError("OpenLineage 'http' transport requires 'url'.")
+        env_vars["OPENLINEAGE__TRANSPORT__URL"] = lineage.url
+        if lineage.endpoint:
+            env_vars["OPENLINEAGE__TRANSPORT__ENDPOINT"] = lineage.endpoint
+    else:
+        raise ValueError(
+            f"Unsupported OpenLineage transport_type: {transport_type!r}"
+        )
+
+    return env_vars
 
 
 def _dbt_kpo_var_env_name(inv_idx: int, key: str) -> str:
@@ -331,8 +382,10 @@ def build_k8s_container_resources(
 
 def build_dbt_kpo_env_and_args(
     action: DBTActionModel,
+    defaults: Any = None,
     *,
     output_gcs_uri: str | None = None,
+    default_namespace: str = "dbt",
 ) -> tuple[dict[str, str], list[str]]:
     """Builds `(env_vars, arguments)` for dbt `KubernetesPodOperator` tasks."""
     if not isinstance(action.source, DbtIsolatedExecutionModel):
@@ -340,6 +393,10 @@ def build_dbt_kpo_env_and_args(
             "Expected DbtIsolatedExecutionModel for isolated "
             f"execution, got {type(action.source).__name__}."
         )
+    lineage_env_vars = _build_dbt_kpo_lineage_env_vars(
+        action.lineage, defaults, default_namespace=default_namespace
+    )
+    use_openlineage = bool(action.lineage and action.lineage.enabled)
 
     env_vars: dict[str, str] = {
         "DBT_PROJECT_GCS_PATH": action.source.project_directory_path.rstrip(
@@ -348,12 +405,18 @@ def build_dbt_kpo_env_and_args(
     }
     if output_gcs_uri:
         env_vars["DBT_OUTPUT_GCS_URI"] = f"{output_gcs_uri.rstrip('/')}/"
+    env_vars.update(lineage_env_vars)
 
     invocations = action.invocations or [DbtInvocationModel(command="run")]
     arguments: list[str] = [_load_dbt_kpo_runner_script()]
     plan: list[dict[str, Any]] = []
     for inv_idx, inv in enumerate(invocations):
-        inv_args = _build_dbt_kpo_invocation_args(inv)
+        executable = (
+            "dbt-ol"
+            if use_openlineage and inv.command not in _DBT_NON_LINEAGE_COMMANDS
+            else "dbt"
+        )
+        inv_args = _build_dbt_kpo_invocation_args(inv, executable=executable)
         arguments.extend(inv_args)
         merged_vars = (dict(action.params) if action.params else {}) | (
             dict(inv.vars) if inv.vars else {}
@@ -671,14 +734,27 @@ def dbt_kwargs(
             getattr(context.operator, "env_vars", None)
         )
         output_gcs_uri = cur_env.get("DBT_OUTPUT_GCS_URI")
+        pipeline_model = getattr(context.operator, "_op_pipeline_model", None)
+        default_namespace = (
+            getattr(
+                getattr(pipeline_model, "metadata", None), "pipelineId", None
+            )
+            or cur_env.get("OPENLINEAGE_NAMESPACE")
+            or "dbt"
+        )
         env_vars, arguments = build_dbt_kpo_env_and_args(
             action,
+            defaults,
             output_gcs_uri=output_gcs_uri,
+            default_namespace=default_namespace,
         )
         if context.is_resolved and cur_env:
+            base_defaults = getattr(pipeline_model, "defaults", None)
             base_env, _ = build_dbt_kpo_env_and_args(
                 context.base_action,
+                base_defaults,
                 output_gcs_uri=output_gcs_uri,
+                default_namespace=default_namespace,
             )
             env_vars = merge_rendered(cur_env, base_env, env_vars)
         kwargs: dict[str, Any] = {

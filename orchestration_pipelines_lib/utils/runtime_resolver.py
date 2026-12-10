@@ -547,17 +547,22 @@ def _str_bindings(
 
 
 def _consumes_gcp_defaults(action_model: Any) -> bool:
-    return (
-        isinstance(action_model, _GCP_ACTION_TYPES)
-        or (
-            isinstance(action_model, DataformActionModel)
-            and action_model.execution_mode == "service"
-        )
-        or (
-            isinstance(action_model, DBTActionModel)
-            and action_model.knowledge_catalog is not None
-        )
-    )
+    if isinstance(action_model, _GCP_ACTION_TYPES):
+        return True
+    if (
+        isinstance(action_model, DataformActionModel)
+        and action_model.execution_mode == "service"
+    ):
+        return True
+    if isinstance(action_model, DBTActionModel):
+        if action_model.knowledge_catalog is not None:
+            return True
+        lineage = action_model.lineage
+        if lineage and lineage.enabled and not lineage.config_path:
+            return lineage.resolved_transport_type == "gcplineage" and not (
+                lineage.project_id and lineage.location
+            )
+    return False
 
 
 def _applicable_defaults_bindings(

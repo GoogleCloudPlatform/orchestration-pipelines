@@ -14,7 +14,7 @@
 #
 modelVersion: "1.0"
 pipelineId: "pipeline-dbt-isolated"
-description: "A pipeline that runs dbt in an isolated container using a custom image."
+description: "A pipeline that runs dbt in an isolated container using a custom image with OpenLineage."
 runner: "airflow"
 owner: "example-owner"
 defaults:
@@ -48,3 +48,9 @@ actions:
               failFast: true
               threads: 2
               target: "prod"
+          # Optional: requires bundling `openlineage-dbt` + `gcplineage` in the
+          # custom image and granting `roles/datalineage.producer`.
+          lineage:
+            enabled: true
+            namespace: "prod-dbt-analytics"
+            transportType: "gcplineage"

@@ -293,7 +293,8 @@ Orchestrates third-party transformation frameworks.
       - `runtime` (`oneof`, **Required**):
         - `custom_image_uri` (string): Customer-provided container image URI
           (e.g., Artifact Registry / GCR) bundling `dbt-core`, database
-          adapters (e.g., `dbt-bigquery`), and `google-cloud-cli`.
+          adapters (e.g., `dbt-bigquery`), `google-cloud-cli`, and
+          `openlineage-dbt` / `openlineage-python` (when `lineage` is enabled).
       - `resources` (`ComputeResources`, optional): Compute resource boundaries
         mapped to Kubernetes Pod requests and limits.
         - `cpu` (string, optional): Requested CPU (e.g., `"1"`, `"500m"`,
@@ -322,6 +323,28 @@ Orchestrates third-party transformation frameworks.
         `run-operation` (**Required** for `run-operation`).
       - `args` (`google.protobuf.Struct`, optional): Keyword arguments passed
         via `--args` when `command` is `run-operation`.
+    - `lineage` (`DbtLineageConfig`, optional, `isolated` only): Emits
+      OpenLineage events during dbt execution by running execution commands via
+      the `dbt-ol` wrapper (`deps`, `compile`, and `run-operation` continue
+      using plain `dbt`) and configuring OpenLineage environment variables.
+      - `enabled` (bool, optional): Toggle OpenLineage emission (defaults to
+        `true` when the `lineage` block is set).
+      - `namespace` (string, optional): Sets `OPENLINEAGE_NAMESPACE` (defaults
+        to the pipeline ID).
+      - `transport_type` (string, optional): Sets
+        `OPENLINEAGE__TRANSPORT__TYPE` (`http` when `url` is set, otherwise
+        `gcplineage`).
+      - `project_id` / `location` (string, optional): Overrides for the
+        `gcplineage` transport (default to pipeline `defaults.project_id` and
+        `defaults.location`). When using `gcplineage`, grant the task execution
+        service account `roles/datalineage.producer`.
+      - `url` (string, optional): Base HTTP URL for the `http` transport
+        (**Required** when `transport_type` is `http`).
+      - `endpoint` (string, optional): Custom HTTP endpoint path for the `http`
+        transport.
+      - `config_path` (string, optional): Path to an `openlineage.yml` file
+        (`OPENLINEAGE_CONFIG`), mutually exclusive with inline transport
+        fields.
     - `knowledge_catalog` (`DbtKnowledgeCatalogConfig`, optional): Ingests dbt
       artifacts from `target/` into Dataplex Knowledge Catalog via
       `gcloud dataplex dbt metadata-jobs create` (requires

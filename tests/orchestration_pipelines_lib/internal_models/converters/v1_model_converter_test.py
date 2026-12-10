@@ -1447,6 +1447,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         self.assertEqual(internal_dbt.params, {"env": "prod"})
         self.assertEqual(internal_dbt.output_gcs_uri, "gs://out-bucket/dbt/")
+        self.assertIsNone(internal_dbt.lineage)
         self.assertIsNone(internal_dbt.knowledge_catalog)
         self.file_manager.resolve_path.assert_called_once_with("dbt/project")
         self.file_manager.to_gcs_uri.assert_called_once_with(
@@ -1455,12 +1456,12 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.file_manager.resolve_to_gcs_uri.assert_not_called()
         self.file_manager.get_blob_reference.assert_not_called()
 
-    def test_convert_pipeline_action_dbt_isolated_with_invocations_and_resources(
+    def test_convert_pipeline_action_dbt_isolated_with_resources_and_lineage(
         self,
     ):
-        """Tests conversion of DBT isolated action with resources and invocations."""
+        """Tests conversion of DBT isolated action with resources and OpenLineage defaults."""
         dbt_action = v1_protos.PipelineAction(
-            name="dbt-k8s-custom",
+            name="dbt-k8s-ol",
             framework=v1_protos.PipelineFramework(
                 dbt=v1_protos.DbtFrameworkSpec(
                     isolated=v1_protos.DbtIsolatedExecution(
@@ -1478,6 +1479,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
                             fail_fast=True,
                         )
                     ],
+                    lineage=v1_protos.DbtLineageConfig(
+                        namespace="prod-dbt",
+                    ),
                 )
             ),
         )
@@ -1492,6 +1496,72 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         self.assertEqual(len(internal_dbt.invocations), 1)
         self.assertEqual(internal_dbt.invocations[0].command, "build")
+        self.assertEqual(
+            internal_dbt.lineage,
+            internal_actions.DbtLineageModel(
+                enabled=True,
+                namespace="prod-dbt",
+                transport_type="gcplineage",
+                project_id=self.defaults.project_id,
+                location=self.defaults.location,
+            ),
+        )
+
+    def test_convert_pipeline_action_dbt_isolated_lineage_modes(self):
+        """Tests http, config_path, disabled, and explicit override lineage modes."""
+        cases = [
+            (
+                "http",
+                {"url": "https://marquez.example.com", "endpoint": "api/v1/lineage"},
+                {"enabled": True, "transport_type": "http", "url": "https://marquez.example.com", "endpoint": "api/v1/lineage"},
+            ),
+            (
+                "config_path",
+                {"namespace": "config-ns", "config_path": "/etc/openlineage.yml"},
+                {"enabled": True, "namespace": "config-ns", "config_path": "/etc/openlineage.yml"},
+            ),
+            ("disabled", {"enabled": False}, {"enabled": False}),
+            (
+                "explicit_overrides",
+                {"enabled": True, "transport_type": "gcplineage", "project_id": "ovr-proj", "location": "asia-northeast1"},
+                {"enabled": True, "transport_type": "gcplineage", "project_id": "ovr-proj", "location": "asia-northeast1"},
+            ),
+        ]
+        for case_name, proto_kw, model_kw in cases:
+            with self.subTest(case=case_name):
+                action = v1_protos.PipelineAction(
+                    name=f"dbt-k8s-{case_name}",
+                    framework=v1_protos.PipelineFramework(
+                        dbt=v1_protos.DbtFrameworkSpec(
+                            isolated=v1_protos.DbtIsolatedExecution(
+                                custom_image_uri="us-docker.pkg.dev/proj/repo/dbt:1.0",
+                                project_directory_path="dbt",
+                            ),
+                            lineage=v1_protos.DbtLineageConfig(**proto_kw),
+                        )
+                    ),
+                )
+                converted = self.converter._convert_pipeline_action(action, self.defaults)
+                self.assertEqual(converted.lineage, internal_actions.DbtLineageModel(**model_kw))
+
+    def test_convert_pipeline_action_dbt_airflow_worker_with_lineage_fails(self):
+        """Tests enabled OpenLineage on airflow_worker raises ValueError."""
+        dbt_action = v1_protos.PipelineAction(
+            name="dbt-local-lineage",
+            framework=v1_protos.PipelineFramework(
+                dbt=v1_protos.DbtFrameworkSpec(
+                    airflow_worker=v1_protos.DbtAirflowExecution(
+                        project_directory_path="dbt/project",
+                    ),
+                    lineage=v1_protos.DbtLineageConfig(enabled=True),
+                )
+            ),
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "OpenLineage \\('lineage'\\) is only supported when executing dbt in isolated mode",
+        ):
+            self.converter._convert_pipeline_action(dbt_action, self.defaults)
 
     def test_convert_pipeline_action_dbt_isolated_missing_runtime_fails(self):
         """Tests DBT isolated action without custom_image_uri raises ValueError."""

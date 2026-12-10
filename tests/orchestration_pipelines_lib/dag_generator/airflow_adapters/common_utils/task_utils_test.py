@@ -79,6 +79,7 @@ from orchestration_pipelines_lib.internal_models.actions import (
     DBTActionModel,
     DbtInvocationModel,
     DbtIsolatedExecutionModel,
+    DbtLineageModel,
     DbtLocalExecutionModel,
     EngineModel,
     FixedDelayStrategyModel,
@@ -1599,6 +1600,7 @@ def _run_kpo_runner_with_stubs(
     *,
     gcloud_body: str,
     dbt_body: str,
+    dbt_executable: str = "dbt",
     extra_env: dict[str, str] | None = None,
     read_only_cwd: bool = False,
 ) -> subprocess.CompletedProcess[str]:
@@ -1608,7 +1610,7 @@ def _run_kpo_runner_with_stubs(
     bin_dir.mkdir(exist_ok=True)
     work_dir.mkdir(exist_ok=True)
 
-    for name, body in (("gcloud", gcloud_body), ("dbt", dbt_body)):
+    for name, body in (("gcloud", gcloud_body), (dbt_executable, dbt_body)):
         script = bin_dir / name
         script.write_text(body, encoding="utf-8")
         script.chmod(script.stat().st_mode | stat.S_IEXEC)
@@ -1729,18 +1731,55 @@ def test_create_kubernetes_dbt_task_resources_timeout_and_output_uris(
     assert fallback_env["DBT_OUTPUT_GCS_URI"].endswith("/")
 
 
+def test_create_kubernetes_dbt_task_with_openlineage(
+    dbt_k8s_action_minimal, pipeline, sample_dag, monkeypatch
+):
+    """Tests KPO dbt task wires OpenLineage env vars and dbt-ol executable."""
+    monkeypatch.delenv("GCS_BUCKET", raising=False)
+    sample_dag.doc_md = json.dumps(
+        {"op_bundle": "bundle_1", "op_version": "v123", "op_pipeline": "pipe_1"}
+    )
+    action = replace(
+        dbt_k8s_action_minimal,
+        output_gcs_uri="gs://out-bucket/dbt-outputs",
+        invocations=[DbtInvocationModel(command="build", select=["model_a"])],
+        lineage=DbtLineageModel(
+            enabled=True, namespace="analytics-dbt", transport_type="gcplineage"
+        ),
+    )
+    task = create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
+    env_vars = {e.name: e.value for e in task.env_vars}
+    assert env_vars["DBT_OUTPUT_GCS_URI"] == (
+        "gs://out-bucket/dbt-outputs/"
+        "bundle_1/versions/v123/pipe_1/{{ run_id }}/dbt_k8s_run/"
+    )
+    assert env_vars["OPENLINEAGE_NAMESPACE"] == "analytics-dbt"
+    assert env_vars["OPENLINEAGE_DBT_LOGGING"] == "WARNING"
+    assert env_vars["OPENLINEAGE__TRANSPORT__TYPE"] == "gcplineage"
+    assert env_vars["OPENLINEAGE__TRANSPORT__PROJECT_ID"] == "default-gcp-project"
+    assert env_vars["OPENLINEAGE__TRANSPORT__LOCATION"] == "europe-west1"
+    assert task.arguments[1:3] == ["dbt-ol", "build"]
+
+
 def test_create_kubernetes_dbt_task_validation_errors(
     dbt_k8s_action_minimal,
     pipeline,
     sample_dag,
 ):
-    """Tests create_kubernetes_dbt_task rejects non-isolated source models."""
+    """Tests create_kubernetes_dbt_task rejects invalid source/lineage inputs."""
     action = replace(
         dbt_k8s_action_minimal,
         source=DbtLocalExecutionModel(path="/local/dbt"),
     )
     with pytest.raises(RuntimeError, match="Expected DbtIsolatedExecutionModel"):
         create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
+
+    bad_lineage = replace(
+        dbt_k8s_action_minimal,
+        lineage=DbtLineageModel(enabled=True, transport_type="http"),
+    )
+    with pytest.raises(RuntimeError, match="OpenLineage 'http' transport requires 'url'"):
+        create_kubernetes_dbt_task(bad_lineage, pipeline, dag=sample_dag)
 
 
 def test_kubernetes_dbt_runner_jinja_single_quotes_metachars_and_readonly_cwd(
@@ -1822,6 +1861,7 @@ def test_kubernetes_dbt_runner_jinja_single_quotes_metachars_and_readonly_cwd(
 
 @pytest.mark.parametrize(
     (
+        "use_openlineage",
         "download_rc",
         "dbt_rc",
         "create_artifacts",
@@ -1831,12 +1871,14 @@ def test_kubernetes_dbt_runner_jinja_single_quotes_metachars_and_readonly_cwd(
         "expect_sync",
     ),
     [
-        (0, 0, True, 0, 0, True, True),
-        (1, 0, True, 0, 1, False, False),
-        (0, 2, True, 0, 2, True, True),
-        (0, 2, False, 0, 2, True, False),
-        (0, 0, False, 0, 0, True, False),
-        (0, 0, True, 1, 0, True, True),
+        (False, 0, 0, True, 0, 0, True, True),
+        (False, 0, 2, True, 0, 2, True, True),
+        (False, 0, 2, False, 0, 2, True, False),
+        (True, 0, 0, True, 0, 0, True, True),
+        (True, 1, 0, True, 0, 1, False, False),
+        (True, 0, 2, True, 0, 2, True, True),
+        (True, 0, 0, False, 0, 0, True, False),
+        (True, 0, 0, True, 1, 0, True, True),
     ],
 )
 def test_kubernetes_dbt_runner_execution_and_single_upload(
@@ -1845,6 +1887,7 @@ def test_kubernetes_dbt_runner_execution_and_single_upload(
     sample_dag,
     tmp_path,
     monkeypatch,
+    use_openlineage,
     download_rc,
     dbt_rc,
     create_artifacts,
@@ -1853,15 +1896,21 @@ def test_kubernetes_dbt_runner_execution_and_single_upload(
     expect_dbt,
     expect_sync,
 ):
-    """Executes the dbt KPO runner against stub gcloud and dbt binaries."""
+    """Executes the dbt KPO runner against stub gcloud and dbt/dbt-ol binaries."""
     monkeypatch.delenv("GCS_BUCKET", raising=False)
     action = replace(
         dbt_k8s_action_minimal,
         output_gcs_uri="gs://out-bucket/outputs/",
         invocations=[DbtInvocationModel(command="build")],
+        lineage=(
+            DbtLineageModel(enabled=True, namespace="test-ns")
+            if use_openlineage
+            else None
+        ),
     )
     task = create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
     log_file = tmp_path / "calls.log"
+    executable = "dbt-ol" if use_openlineage else "dbt"
 
     artifact_cmd = (
         'mkdir -p ./target ./logs && echo "{}" > ./target/manifest.json '
@@ -1872,6 +1921,7 @@ def test_kubernetes_dbt_runner_execution_and_single_upload(
     proc = _run_kpo_runner_with_stubs(
         tmp_path,
         task,
+        dbt_executable=executable,
         gcloud_body=(
             "#!/bin/sh\n"
             f'echo "gcloud $*" >> "{log_file}"\n'
@@ -1883,7 +1933,8 @@ def test_kubernetes_dbt_runner_execution_and_single_upload(
         ),
         dbt_body=(
             "#!/bin/sh\n"
-            f'echo "dbt $*" >> "{log_file}"\n'
+            f'echo "{executable} $*" >> "{log_file}"\n'
+            f'echo "OL_NS=$OPENLINEAGE_NAMESPACE OL_TYPE=$OPENLINEAGE__TRANSPORT__TYPE OL_LOG=$OPENLINEAGE_DBT_LOGGING" >> "{log_file}"\n'
             f"{artifact_cmd}\n"
             f"exit {dbt_rc}\n"
         ),
@@ -1893,7 +1944,12 @@ def test_kubernetes_dbt_runner_execution_and_single_upload(
     assert proc.returncode == expected_rc
     lines = log_file.read_text(encoding="utf-8").splitlines()
     assert any("gcloud storage cp --recursive" in line for line in lines)
-    assert any("dbt build" in line for line in lines) is expect_dbt
+    assert any(f"{executable} build" in line for line in lines) is expect_dbt
+    if expect_dbt and use_openlineage:
+        assert any(
+            "OL_NS=test-ns OL_TYPE=gcplineage OL_LOG=WARNING" in line
+            for line in lines
+        )
     upload_lines = [
         line
         for line in lines
