@@ -25,6 +25,13 @@ constraints, and temporary limitations of `orchestration-pipelines`.
   project when `aspects_only` is `false`), and the Dataplex service agent
   (`gcp-sa-dataplex`) must have read access to `storage_uri` (especially when
   using the default Composer `GCS_BUCKET` or targeting another `project_id`).
+- **dbt Isolated Execution (`isolated`):** No default production Google-managed
+  dbt executor image (`managed_runtime`) is published yet, so
+  `isolated.custom_image_uri` is required and must bundle `dbt-core`, database
+  adapters (e.g., `dbt-bigquery`), and `google-cloud-cli`. Workload
+  `impersonation_chain`, `knowledge_catalog` metadata ingestion, and
+  `outputs.<action>.metadata` harvesting (`run_id`, `successful_actions`,
+  `failed_actions`) are not yet supported on isolated execution.
 
 ## 2. Feature Limitations
 

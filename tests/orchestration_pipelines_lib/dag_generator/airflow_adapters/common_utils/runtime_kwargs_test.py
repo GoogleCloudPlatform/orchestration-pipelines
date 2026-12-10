@@ -32,6 +32,13 @@ from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils imp
     gcs_utils,
     runtime_kwargs,
 )
+from orchestration_pipelines_lib.internal_models.actions import (
+    ComputeResourcesModel,
+    DBTActionModel,
+    DbtInvocationModel,
+    DbtIsolatedExecutionModel,
+    DbtLocalExecutionModel,
+)
 from orchestration_pipelines_lib.utils import file_manager, sql_validator
 from tests.conftest import IS_AIRFLOW_2
 
@@ -61,6 +68,9 @@ def _render_jinja(val: Any, subs: Mapping[str, str]) -> Any:
         return [_render_jinja(item, subs) for item in val]
     if isinstance(val, dict):
         return {k: _render_jinja(v, subs) for k, v in val.items()}
+    if hasattr(val, "name") and isinstance(getattr(val, "value", None), str):
+        val.value = _render_jinja(val.value, subs)
+        return val
     return val
 
 
@@ -522,6 +532,277 @@ def test_dbt_knowledge_catalog_dynamic_defaults_runtime_binding(
     assert kc_override["project_id"] == "custom-proj"
     assert kc_override["location"] == "us-east1"
     assert kc_override["storage_uri"] == "gs://custom-bkt/imports/"
+
+
+def test_dbt_kpo_runtime_binding(tmp_path, monkeypatch):
+    """Tests KPO dbt resolves dynamic params and preserves Jinja-rendered fields."""
+    tasks = _run_pipeline_pre_execute(
+        tmp_path,
+        monkeypatch,
+        """\
+        - pipeline:
+            name: dbt_kpo_step
+            params: {env: "${parameters.tbl}", run_date: "{{ ds }}"}
+            framework:
+              dbt:
+                isolated:
+                  projectDirectoryPath: "gs://dbt-bkt/projects/{{ ds }}"
+                  customImageUri: "gcr.io/my-proj/dbt:{{ ds_nodash }}"
+                  resources:
+                    cpu: "500m"
+                    memory: "1Gi"
+                invocations:
+                  - command: build
+                    select: ["model_{{ ds_nodash }}"]
+                    target: "tgt_{{ ds_nodash }}"
+                    vars: {team: "{{ var.value.team }}"}
+        - pipeline:
+            name: dbt_kpo_jinja_only
+            executionTimeout: "${parameters.kpo_timeout}"
+            params: {run_date: "{{ ds }}"}
+            framework:
+              dbt:
+                isolated:
+                  projectDirectoryPath: "gs://dbt-bkt/projects/{{ ds }}"
+                  customImageUri: "gcr.io/my-proj/dbt:{{ ds_nodash }}"
+                invocations:
+                  - command: run
+                    select: ["only_{{ ds_nodash }}"]
+        """,
+        parameters_yaml='kpo_timeout: {type: string, default: "300s"}\n',
+    )
+    kpo_task = tasks["dbt_kpo_step"]
+    env_map = {e.name: e.value for e in kpo_task.env_vars}
+    assert kpo_task.image == "gcr.io/my-proj/dbt:20261022"
+    assert kpo_task.container_resources.requests == {
+        "cpu": "500m",
+        "memory": "1Gi",
+    }
+    assert kpo_task.container_resources.limits == {
+        "cpu": "500m",
+        "memory": "1Gi",
+    }
+    assert env_map["DBT_PROJECT_GCS_PATH"] == "gs://dbt-bkt/projects/2026-10-22"
+    output_gcs_uri = env_map["DBT_OUTPUT_GCS_URI"]
+    assert "run_2026_01" in output_gcs_uri
+    assert output_gcs_uri.endswith("/")
+    assert "{{ run_id }}" not in output_gcs_uri
+    assert env_map["DBT_INV_0_VAR_env"] == "orders"
+    assert env_map["DBT_INV_0_VAR_run_date"] == "2026-10-22"
+    assert env_map["DBT_INV_0_VAR_team"] == "analytics"
+    plan = json.loads(env_map["DBT_KPO_PLAN"])
+    assert plan == [
+        {
+            "arg_count": 14,
+            "extra_args_count": 0,
+            "vars": {
+                "env": "DBT_INV_0_VAR_env",
+                "run_date": "DBT_INV_0_VAR_run_date",
+                "team": "DBT_INV_0_VAR_team",
+            },
+        }
+    ]
+    assert kpo_task.arguments[1:] == [
+        "dbt",
+        "build",
+        "--project-dir",
+        ".",
+        "--profiles-dir",
+        ".",
+        "--target-path",
+        "./target",
+        "--log-path",
+        "./logs",
+        "--select",
+        "model_20261022",
+        "--target",
+        "tgt_20261022",
+    ]
+    assert all("{{" not in arg for arg in kpo_task.arguments)
+
+    jinja_only = tasks["dbt_kpo_jinja_only"]
+    jinja_env = {e.name: e.value for e in jinja_only.env_vars}
+    assert jinja_only.execution_timeout == dt.timedelta(seconds=300)
+    assert jinja_env["DBT_INV_0_VAR_run_date"] == "2026-10-22"
+    assert "--select" in jinja_only.arguments[1:]
+    assert "only_20261022" in jinja_only.arguments[1:]
+    assert all("{{" not in arg for arg in jinja_only.arguments)
+
+
+def test_dbt_kpo_env_and_args_all_invocations():
+    """Tests pure build_dbt_kpo_env_and_args across invocation types."""
+    base_action = DBTActionModel(
+        name="dbt_kpo",
+        depends_on=[],
+        execution_timeout=None,
+        trigger_rule="all_success",
+        type="dbt_pipeline",
+        engine="dbt",
+        execution_mode="isolated",
+        params={"env": "prod", "amount": "10", "my-key": "kval"},
+        source=DbtIsolatedExecutionModel(
+            project_directory_path="gs://bkt/dbt_proj/",
+            custom_image_uri="gcr.io/proj/dbt:1.0",
+        ),
+        invocations=[
+            DbtInvocationModel(command="deps"),
+            DbtInvocationModel(command="freshness"),
+            DbtInvocationModel(
+                command="run-operation",
+                macro="grant_select",
+                args={
+                    "role": "analytics",
+                    "count": 5,
+                    "dry_run": False,
+                    "nested": ["a", "{{ ds }}"],
+                },
+            ),
+            DbtInvocationModel(
+                command="build",
+                select=["model_a", "tag:nightly"],
+                exclude=["model_b"],
+                vars={"amount": "80"},
+                full_refresh=True,
+                fail_fast=True,
+                threads=4,
+                target="prod",
+                extra_args=["--store-failures"],
+            ),
+        ],
+    )
+
+    env_vars, arguments = runtime_kwargs.build_dbt_kpo_env_and_args(
+        base_action, output_gcs_uri="gs://out-bucket/no-slash"
+    )
+    assert env_vars["DBT_PROJECT_GCS_PATH"] == "gs://bkt/dbt_proj"
+    assert env_vars["DBT_OUTPUT_GCS_URI"] == "gs://out-bucket/no-slash/"
+    assert env_vars["DBT_INV_0_VAR_amount"] == "10"
+    assert env_vars["DBT_INV_3_VAR_amount"] == "80"
+    encoded_key = f"DBT_INV_0_VARX_{b'my-key'.hex()}"
+    assert env_vars[encoded_key] == "kval"
+    assert env_vars["DBT_INV_2_ARG_0"] == "analytics"
+    assert env_vars["DBT_INV_2_ARG_1"] == "a"
+    assert env_vars["DBT_INV_2_ARG_2"] == "{{ ds }}"
+    assert "{{" not in env_vars["DBT_KPO_PLAN"]
+
+    plan = json.loads(env_vars["DBT_KPO_PLAN"])
+    assert len(plan) == 4
+    idx = 1
+    inv_cmds = []
+    for entry in plan:
+        inv_cmds.append(arguments[idx : idx + entry["arg_count"]])
+        idx += entry["arg_count"]
+    assert idx == len(arguments)
+    assert inv_cmds[0] == [
+        "dbt",
+        "deps",
+        "--project-dir",
+        ".",
+        "--profiles-dir",
+        ".",
+        "--log-path",
+        "./logs",
+    ]
+    assert inv_cmds[1] == [
+        "dbt",
+        "source",
+        "freshness",
+        "--project-dir",
+        ".",
+        "--profiles-dir",
+        ".",
+        "--target-path",
+        "./target",
+        "--log-path",
+        "./logs",
+    ]
+    assert inv_cmds[2] == [
+        "dbt",
+        "run-operation",
+        "grant_select",
+        "--project-dir",
+        ".",
+        "--profiles-dir",
+        ".",
+        "--target-path",
+        "./target",
+        "--log-path",
+        "./logs",
+    ]
+    assert plan[2]["args"] == {
+        "role": None,
+        "count": 5,
+        "dry_run": False,
+        "nested": [None, None],
+    }
+    assert plan[2]["arg_patches"] == [
+        [["role"], "DBT_INV_2_ARG_0"],
+        [["nested", 0], "DBT_INV_2_ARG_1"],
+        [["nested", 1], "DBT_INV_2_ARG_2"],
+    ]
+    assert inv_cmds[3] == [
+        "dbt",
+        "build",
+        "--project-dir",
+        ".",
+        "--profiles-dir",
+        ".",
+        "--target-path",
+        "./target",
+        "--log-path",
+        "./logs",
+        "--select",
+        "model_a",
+        "tag:nightly",
+        "--exclude",
+        "model_b",
+        "--full-refresh",
+        "--fail-fast",
+        "--threads",
+        "4",
+        "--target",
+        "prod",
+        "--store-failures",
+    ]
+    assert plan[3]["extra_args_count"] == 1
+
+
+def test_build_dbt_kpo_env_and_args_rejects_non_isolated():
+    """Tests build_dbt_kpo_env_and_args rejects non-isolated source models."""
+    action = DBTActionModel(
+        name="dbt_local",
+        depends_on=[],
+        execution_timeout=None,
+        trigger_rule="all_success",
+        type="dbt_pipeline",
+        engine="dbt",
+        execution_mode="isolated",
+        source=DbtLocalExecutionModel(path="/local"),
+    )
+    with pytest.raises(TypeError, match="Expected DbtIsolatedExecutionModel"):
+        runtime_kwargs.build_dbt_kpo_env_and_args(action)
+
+
+@pytest.mark.parametrize(
+    ("resources", "expected"),
+    [
+        (ComputeResourcesModel(cpu="500m"), {"cpu": "500m"}),
+        (ComputeResourcesModel(memory="1Gi"), {"memory": "1Gi"}),
+        (ComputeResourcesModel(), None),
+        (None, None),
+    ],
+    ids=["cpu_only", "memory_only", "empty", "none"],
+)
+def test_build_k8s_container_resources(resources, expected):
+    """Tests build_k8s_container_resources maps non-empty requests and limits."""
+    built = runtime_kwargs.build_k8s_container_resources(resources)
+    if expected is None:
+        assert built is None
+    else:
+        assert built is not None
+        assert built.requests == expected
+        assert built.limits == expected
+        assert built.requests is not built.limits
 
 
 def test_trigger_pipeline_vertex_ai_and_airflow_task_runtime_binding(

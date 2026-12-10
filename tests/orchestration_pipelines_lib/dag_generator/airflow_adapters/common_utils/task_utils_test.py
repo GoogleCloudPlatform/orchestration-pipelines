@@ -16,6 +16,8 @@
 
 import json
 import os
+import stat
+import subprocess
 import types
 from dataclasses import replace
 from datetime import timedelta
@@ -28,6 +30,7 @@ from airflow.models import DAG
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils import (  # noqa: E501
     action_handler_registry,
     dag_utils,
+    runtime_kwargs,
 )
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.retry_resolver import (
     AIRFLOW_3_RETRY_SUPPORTED,
@@ -43,6 +46,7 @@ from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils.tas
     create_dataproc_create_batch_operator_task,
     create_dataproc_operator_task,
     create_dbt_task,
+    create_kubernetes_dbt_task,
     create_local_dataform_task,
     create_orchestration_pipeline_trigger_task,
     create_python_script_task,
@@ -64,6 +68,7 @@ from orchestration_pipelines_lib.internal_models.actions import (
     BigQueryDtsSpecModel,
     BqOperationActionModel,
     BqOperationConfigurationModel,
+    ComputeResourcesModel,
     DataformActionModel,
     DataformServiceModel,
     DataIngestionActionModel,
@@ -72,6 +77,8 @@ from orchestration_pipelines_lib.internal_models.actions import (
     DataprocGceExistingClusterConfigurationModel,
     DataprocOperatorActionModel,
     DBTActionModel,
+    DbtInvocationModel,
+    DbtIsolatedExecutionModel,
     DbtLocalExecutionModel,
     EngineModel,
     FixedDelayStrategyModel,
@@ -1564,6 +1571,371 @@ def test_creates_dbt_task_with_knowledge_catalog_missing_entry_group_fails(
             pipeline=pipeline,
             dag=sample_dag,
         )
+
+
+@pytest.fixture
+def dbt_k8s_action_minimal() -> DBTActionModel:
+    """Returns a minimal isolated DBTActionModel."""
+    return DBTActionModel(
+        name="dbt_k8s_run",
+        depends_on=[],
+        execution_timeout=None,
+        trigger_rule="all_success",
+        type="dbt_pipeline",
+        engine="dbt",
+        execution_mode="isolated",
+        source=DbtIsolatedExecutionModel(
+            project_directory_path="gs://example-bucket/bundle/dbt_project/",
+            custom_image_uri=(
+                "us-docker.pkg.dev/my-proj/dbt-repo/dbt-executor:latest"
+            ),
+        ),
+    )
+
+
+def _run_kpo_runner_with_stubs(
+    tmp_path,
+    task,
+    *,
+    gcloud_body: str,
+    dbt_body: str,
+    extra_env: dict[str, str] | None = None,
+    read_only_cwd: bool = False,
+) -> subprocess.CompletedProcess[str]:
+    """Executes a dbt KPO task's runner script against stub gcloud and dbt binaries."""
+    bin_dir = tmp_path / "bin"
+    work_dir = tmp_path / "work"
+    bin_dir.mkdir(exist_ok=True)
+    work_dir.mkdir(exist_ok=True)
+
+    for name, body in (("gcloud", gcloud_body), ("dbt", dbt_body)):
+        script = bin_dir / name
+        script.write_text(body, encoding="utf-8")
+        script.chmod(script.stat().st_mode | stat.S_IEXEC)
+
+    env = os.environ.copy()
+    env.update({e.name: e.value for e in task.env_vars})
+    if extra_env:
+        env.update(extra_env)
+    env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+
+    if read_only_cwd:
+        work_dir.chmod(0o555)
+    try:
+        return subprocess.run(
+            [*task.cmds, *task.arguments],
+            cwd=work_dir,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    finally:
+        if read_only_cwd:
+            work_dir.chmod(0o755)
+
+
+def test_create_dbt_task_dispatches_to_kubernetes_pod_operator(
+    dbt_k8s_action_minimal,
+    pipeline,
+    sample_dag,
+    monkeypatch,
+):
+    """Tests create_dbt_task delegates isolated mode to KubernetesPodOperator."""
+    from airflow.providers.cncf.kubernetes.operators.pod import (
+        KubernetesPodOperator,
+    )
+
+    monkeypatch.delenv("GCS_BUCKET", raising=False)
+    mock_get_operator = Mock()
+
+    task = create_dbt_task(
+        get_operator=mock_get_operator,
+        action=dbt_k8s_action_minimal,
+        pipeline=pipeline,
+        dag=sample_dag,
+    )
+
+    mock_get_operator.assert_not_called()
+    assert isinstance(task, KubernetesPodOperator)
+    assert task.task_id == "dbt_k8s_run"
+    assert task.name == "dbt-runner"
+    assert task.namespace == "composer-user-workloads"
+    assert (
+        task.image == "us-docker.pkg.dev/my-proj/dbt-repo/dbt-executor:latest"
+    )
+    assert task.image_pull_policy is None
+    assert task.container_resources is None
+    assert task.cmds == ["python3", "-c"]
+    env_vars = {e.name: e.value for e in task.env_vars}
+    assert env_vars["DBT_PROJECT_GCS_PATH"] == (
+        "gs://example-bucket/bundle/dbt_project"
+    )
+    assert "DBT_OUTPUT_GCS_URI" not in env_vars
+    assert task.arguments[1:] == [
+        "dbt",
+        "run",
+        "--project-dir",
+        ".",
+        "--profiles-dir",
+        ".",
+        "--target-path",
+        "./target",
+        "--log-path",
+        "./logs",
+    ]
+
+
+def test_create_kubernetes_dbt_task_resources_timeout_and_output_uris(
+    dbt_k8s_action_minimal,
+    pipeline,
+    sample_dag,
+    monkeypatch,
+):
+    """Tests KPO wiring for resources, timeout, trigger rule, and GCS output URI."""
+    monkeypatch.delenv("GCS_BUCKET", raising=False)
+    action = replace(
+        dbt_k8s_action_minimal,
+        execution_timeout="900s",
+        trigger_rule="one_success",
+        output_gcs_uri="gs://out-bucket/outputs",
+        source=replace(
+            dbt_k8s_action_minimal.source,
+            resources=ComputeResourcesModel(cpu="2", memory="4Gi"),
+        ),
+    )
+
+    task = create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
+    env_vars = {e.name: e.value for e in task.env_vars}
+    assert task.container_resources is not None
+    assert task.container_resources.requests == {"cpu": "2", "memory": "4Gi"}
+    assert task.container_resources.limits == {"cpu": "2", "memory": "4Gi"}
+    assert task.execution_timeout == timedelta(seconds=900)
+    assert task.trigger_rule == "one_success"
+    assert env_vars["DBT_OUTPUT_GCS_URI"].startswith("gs://out-bucket/outputs/")
+    assert env_vars["DBT_OUTPUT_GCS_URI"].endswith("/")
+
+    monkeypatch.setenv("GCS_BUCKET", "composer-fallback-bucket")
+    fallback_task = create_kubernetes_dbt_task(
+        replace(dbt_k8s_action_minimal, name="dbt_k8s_fallback"),
+        pipeline,
+        dag=sample_dag,
+    )
+    fallback_env = {e.name: e.value for e in fallback_task.env_vars}
+    assert fallback_env["DBT_OUTPUT_GCS_URI"].startswith(
+        "gs://composer-fallback-bucket/orchestration_pipelines_outputs/"
+    )
+    assert fallback_env["DBT_OUTPUT_GCS_URI"].endswith("/")
+
+
+def test_create_kubernetes_dbt_task_validation_errors(
+    dbt_k8s_action_minimal,
+    pipeline,
+    sample_dag,
+):
+    """Tests create_kubernetes_dbt_task rejects non-isolated source models."""
+    action = replace(
+        dbt_k8s_action_minimal,
+        source=DbtLocalExecutionModel(path="/local/dbt"),
+    )
+    with pytest.raises(RuntimeError, match="Expected DbtIsolatedExecutionModel"):
+        create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
+
+
+def test_kubernetes_dbt_runner_jinja_single_quotes_metachars_and_readonly_cwd(
+    dbt_k8s_action_minimal,
+    pipeline,
+    sample_dag,
+    tmp_path,
+    monkeypatch,
+):
+    """Tests Jinja single quotes, shell/JSON metacharacters, and read-only WORKDIR."""
+    monkeypatch.delenv("GCS_BUCKET", raising=False)
+    marker = tmp_path / "pwned"
+    tricky_param = f"O'Reilly \"Bob\" \\; touch {marker} && $(id)"
+    tricky_var = f"`touch {marker}` | $HOME"
+    tricky_arg = f'admin", "injected": true\n\\; touch {marker}'
+    action = replace(
+        dbt_k8s_action_minimal,
+        params={"owner": "{{ dag_run.conf['owner'] }}"},
+        invocations=[
+            DbtInvocationModel(
+                command="run-operation",
+                macro="grant_select",
+                args={
+                    "schema": "analytics",
+                    "role": '{{ dag_run.conf["role"] }}',
+                    "limit": 42,
+                    "dry_run": False,
+                    "nested": [{"tag": "{{ dag_run.conf['note'] }}"}],
+                },
+                vars={"note": "{{ dag_run.conf['note'] }}"},
+                extra_args=["--store-failures"],
+            )
+        ],
+    )
+    task = create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
+    task.render_template_fields(
+        {
+            "dag_run": types.SimpleNamespace(
+                conf={
+                    "owner": tricky_param,
+                    "note": tricky_var,
+                    "role": tricky_arg,
+                }
+            )
+        }
+    )
+
+    args_file = tmp_path / "dbt_args.json"
+    proc = _run_kpo_runner_with_stubs(
+        tmp_path,
+        task,
+        gcloud_body="#!/bin/sh\nexit 0\n",
+        dbt_body=(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            f"open({str(args_file)!r}, 'w').write(json.dumps(sys.argv[1:]))\n"
+        ),
+        read_only_cwd=True,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert not marker.exists()
+    received_args = json.loads(args_file.read_text(encoding="utf-8"))
+    args_idx = received_args.index("--args")
+    assert json.loads(received_args[args_idx + 1]) == {
+        "schema": "analytics",
+        "role": tricky_arg,
+        "limit": 42,
+        "dry_run": False,
+        "nested": [{"tag": tricky_var}],
+    }
+    vars_idx = received_args.index("--vars")
+    assert json.loads(received_args[vars_idx + 1]) == {
+        "owner": tricky_param,
+        "note": tricky_var,
+    }
+    assert args_idx < vars_idx
+    assert received_args[-1] == "--store-failures"
+
+
+@pytest.mark.parametrize(
+    (
+        "download_rc",
+        "dbt_rc",
+        "create_artifacts",
+        "upload_rc",
+        "expected_rc",
+        "expect_dbt",
+        "expect_sync",
+    ),
+    [
+        (0, 0, True, 0, 0, True, True),
+        (1, 0, True, 0, 1, False, False),
+        (0, 2, True, 0, 2, True, True),
+        (0, 2, False, 0, 2, True, False),
+        (0, 0, False, 0, 0, True, False),
+        (0, 0, True, 1, 0, True, True),
+    ],
+)
+def test_kubernetes_dbt_runner_execution_and_single_upload(
+    dbt_k8s_action_minimal,
+    pipeline,
+    sample_dag,
+    tmp_path,
+    monkeypatch,
+    download_rc,
+    dbt_rc,
+    create_artifacts,
+    upload_rc,
+    expected_rc,
+    expect_dbt,
+    expect_sync,
+):
+    """Executes the dbt KPO runner against stub gcloud and dbt binaries."""
+    monkeypatch.delenv("GCS_BUCKET", raising=False)
+    action = replace(
+        dbt_k8s_action_minimal,
+        output_gcs_uri="gs://out-bucket/outputs/",
+        invocations=[DbtInvocationModel(command="build")],
+    )
+    task = create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
+    log_file = tmp_path / "calls.log"
+
+    artifact_cmd = (
+        'mkdir -p ./target ./logs && echo "{}" > ./target/manifest.json '
+        '&& echo "log" > ./logs/dbt.log'
+        if create_artifacts
+        else "true"
+    )
+    proc = _run_kpo_runner_with_stubs(
+        tmp_path,
+        task,
+        gcloud_body=(
+            "#!/bin/sh\n"
+            f'echo "gcloud $*" >> "{log_file}"\n'
+            'if [ "$1" = "storage" ] && [ "$2" = "cp" ] && [ "$3" = "--recursive" ]; then\n'
+            '    mkdir -p ./target ./logs && echo "stale" > ./target/manifest.json && echo "stale" > ./logs/dbt.log\n'
+            f"    exit {download_rc}\n"
+            "fi\n"
+            f"exit {upload_rc}\n"
+        ),
+        dbt_body=(
+            "#!/bin/sh\n"
+            f'echo "dbt $*" >> "{log_file}"\n'
+            f"{artifact_cmd}\n"
+            f"exit {dbt_rc}\n"
+        ),
+        extra_env={"DBT_OUTPUT_GCS_URI": "gs://out-bucket/outputs/run1/"},
+    )
+
+    assert proc.returncode == expected_rc
+    lines = log_file.read_text(encoding="utf-8").splitlines()
+    assert any("gcloud storage cp --recursive" in line for line in lines)
+    assert any("dbt build" in line for line in lines) is expect_dbt
+    upload_lines = [
+        line
+        for line in lines
+        if line.startswith("gcloud storage cp ") and "--recursive" not in line
+    ]
+    if expect_sync:
+        assert upload_lines == [
+            "gcloud storage cp ./target/manifest.json ./logs/dbt.log "
+            "gs://out-bucket/outputs/run1/"
+        ]
+        if upload_rc:
+            assert "Warning: Failed to sync dbt artifacts" in proc.stderr
+    else:
+        assert upload_lines == []
+
+
+def test_kubernetes_dbt_runner_short_circuits_on_invocation_failure(
+    dbt_k8s_action_minimal,
+    pipeline,
+    sample_dag,
+    tmp_path,
+    monkeypatch,
+):
+    """Tests runner stops executing subsequent invocations after a non-zero exit."""
+    monkeypatch.delenv("GCS_BUCKET", raising=False)
+    action = replace(
+        dbt_k8s_action_minimal,
+        invocations=[
+            DbtInvocationModel(command="deps"),
+            DbtInvocationModel(command="build"),
+        ],
+    )
+    task = create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
+    log_file = tmp_path / "calls.log"
+    proc = _run_kpo_runner_with_stubs(
+        tmp_path,
+        task,
+        gcloud_body="#!/bin/sh\nexit 0\n",
+        dbt_body=f'#!/bin/sh\necho "dbt $1" >> "{log_file}"\nexit 2\n',
+    )
+    assert proc.returncode == 2
+    assert log_file.read_text(encoding="utf-8").splitlines() == ["dbt deps"]
 
 
 @pytest.fixture

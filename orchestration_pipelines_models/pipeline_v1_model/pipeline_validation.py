@@ -159,8 +159,15 @@ class PipelineValidator:
                         value, current_field_path, bound_paths
                     )
 
-        if descriptor == orchestration_pipeline_pb2.DbtInvocation.DESCRIPTOR:
+        if descriptor == orchestration_pipeline_pb2.DbtFrameworkSpec.DESCRIPTOR:
+            cls._validate_dbt_framework_spec(message, path_prefix)
+        elif descriptor == orchestration_pipeline_pb2.DbtInvocation.DESCRIPTOR:
             cls._validate_dbt_invocation(message, path_prefix)
+        elif (
+            descriptor
+            == orchestration_pipeline_pb2.DbtIsolatedExecution.DESCRIPTOR
+        ):
+            cls._validate_dbt_isolated_execution(message, path_prefix)
 
     @classmethod
     def _validate_field_constraints(
@@ -297,6 +304,46 @@ class PipelineValidator:
             raise ValueError(
                 f"Error for field '{_field_path('full_refresh')}': "
                 f"'full_refresh' is not supported when command is '{command}'."
+            )
+
+    @classmethod
+    def _validate_dbt_framework_spec(
+        cls, message: Message, path_prefix: str
+    ) -> None:
+        """Validates cross-field constraints on DbtFrameworkSpec."""
+        if message.WhichOneof("execution") == "isolated" and message.HasField(
+            "knowledge_catalog"
+        ):
+            field_path = (
+                f"{path_prefix}.knowledge_catalog"
+                if path_prefix
+                else "knowledge_catalog"
+            )
+            raise ValueError(
+                f"Error for field '{field_path}': 'knowledge_catalog' is not "
+                "yet supported when executing dbt in isolated mode "
+                "('isolated')."
+            )
+
+    @classmethod
+    def _validate_dbt_isolated_execution(
+        cls, message: Message, path_prefix: str
+    ) -> None:
+        """Validates runtime constraints on DbtIsolatedExecution."""
+
+        def _field_path(field_name: str) -> str:
+            return f"{path_prefix}.{field_name}" if path_prefix else field_name
+
+        runtime_type = message.WhichOneof("runtime")
+        if runtime_type is None:
+            raise ValueError(
+                f"Error for field '{_field_path('runtime')}': "
+                "'custom_image_uri' is required."
+            )
+        if runtime_type == "custom_image_uri" and not message.custom_image_uri:
+            raise ValueError(
+                f"Error for field '{_field_path('custom_image_uri')}': "
+                "field is required and cannot be an empty string."
             )
 
     @staticmethod

@@ -31,13 +31,17 @@ _GCLOUD_ASYNC_TIMEOUT_SECONDS = 300
 _GCLOUD_SYNC_TIMEOUT_SECONDS = 1800
 
 
-def _build_cli_args(
+def build_cli_args(
     invocation: dict[str, Any],
     project_dir: str,
     profiles_dir: str,
     default_params: dict[str, Any] | None = None,
     target_path: str | None = None,
     log_path: str | None = None,
+    *,
+    split_selectors: bool = False,
+    include_vars: bool = True,
+    include_args: bool = True,
 ) -> list[str]:
     """Builds the CLI argument list for a single dbtRunner invocation."""
     command = invocation.get("command")
@@ -65,21 +69,28 @@ def _build_cli_args(
         cli_args.extend(["--log-path", log_path])
 
     inv_args = invocation.get("args")
-    if inv_args:
+    if include_args and inv_args:
         cli_args.extend(["--args", json.dumps(inv_args)])
 
     select = invocation.get("select")
     if select:
-        cli_args.extend(["--select", " ".join(select)])
+        if split_selectors:
+            cli_args.extend(["--select", *select])
+        else:
+            cli_args.extend(["--select", " ".join(select)])
 
     exclude = invocation.get("exclude")
     if exclude:
-        cli_args.extend(["--exclude", " ".join(exclude)])
+        if split_selectors:
+            cli_args.extend(["--exclude", *exclude])
+        else:
+            cli_args.extend(["--exclude", " ".join(exclude)])
 
-    inv_vars = invocation.get("vars")
-    merged_vars = (default_params or {}) | (inv_vars or {})
-    if merged_vars:
-        cli_args.extend(["--vars", json.dumps(merged_vars)])
+    if include_vars:
+        inv_vars = invocation.get("vars")
+        merged_vars = (default_params or {}) | (inv_vars or {})
+        if merged_vars:
+            cli_args.extend(["--vars", json.dumps(merged_vars)])
 
     if invocation.get("full_refresh"):
         cli_args.append("--full-refresh")
@@ -100,6 +111,9 @@ def _build_cli_args(
         cli_args.extend(extra_args)
 
     return cli_args
+
+
+_build_cli_args = build_cli_args
 
 
 def _sync_outputs_to_gcs(
@@ -361,7 +375,7 @@ def invoke_dbt(
         try:
             for inv in normalized_invocations:
                 command_name = inv.get("command")
-                cli_args = _build_cli_args(
+                cli_args = build_cli_args(
                     inv,
                     effective_project_dir,
                     effective_profiles_dir,

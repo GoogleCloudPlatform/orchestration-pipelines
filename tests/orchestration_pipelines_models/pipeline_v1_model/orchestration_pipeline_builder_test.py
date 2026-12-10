@@ -496,6 +496,67 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertFalse(default_kc.HasField("include_entry_links"))
         self.assertFalse(default_kc.HasField("async_mode"))
 
+    def test_build_action_dbt_isolated(self):
+        """Tests DBT isolated execution action."""
+        pipeline_def = self._get_valid_pipeline_def(
+            actions=[
+                {
+                    "pipeline": {
+                        "name": "dbt_isolated_full",
+                        "framework": {
+                            "dbt": {
+                                "isolated": {
+                                    "projectDirectoryPath": "dbt_project",
+                                    "customImageUri": "us-docker.pkg.dev/proj/repo/dbt:1.0",
+                                    "resources": {
+                                        "cpu": "2",
+                                        "memory": "4Gi",
+                                    },
+                                },
+                                "outputGcsUri": "gs://my-bucket/outputs/",
+                                "invocations": [
+                                    {"command": "build", "failFast": True}
+                                ],
+                            }
+                        },
+                    }
+                },
+                {
+                    "pipeline": {
+                        "name": "dbt_isolated_minimal",
+                        "framework": {
+                            "dbt": {
+                                "isolated": {
+                                    "projectDirectoryPath": "dbt_project",
+                                    "customImageUri": "us-docker.pkg.dev/proj/repo/dbt:1.0",
+                                },
+                            }
+                        },
+                    }
+                },
+            ]
+        )
+
+        pipeline = OrchestrationPipelineBuilder.build(pipeline_def)
+
+        full_dbt = pipeline.actions[0].pipeline.framework.dbt
+        self.assertEqual(full_dbt.WhichOneof("execution"), "isolated")
+        self.assertEqual(
+            full_dbt.isolated.WhichOneof("runtime"), "custom_image_uri"
+        )
+        self.assertEqual(
+            full_dbt.isolated.custom_image_uri,
+            "us-docker.pkg.dev/proj/repo/dbt:1.0",
+        )
+        self.assertEqual(
+            full_dbt.isolated.project_directory_path, "dbt_project"
+        )
+        self.assertEqual(full_dbt.isolated.resources.cpu, "2")
+        self.assertEqual(full_dbt.isolated.resources.memory, "4Gi")
+
+        minimal_dbt = pipeline.actions[1].pipeline.framework.dbt
+        self.assertFalse(minimal_dbt.isolated.HasField("resources"))
+
     def test_build_action_dataform(self):
         """Tests Dataform action."""
         pipeline_def = self._get_valid_pipeline_def(

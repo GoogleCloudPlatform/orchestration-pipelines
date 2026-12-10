@@ -1241,3 +1241,87 @@ def test_generate_and_execute_notebook_dynamic_output_uri_prefix_e2e(
         "parameters": {"team": "ml"},
         "kernel_name": "python3",
     }
+
+
+def test_generate_dbt_isolated_pipeline(monkeypatch) -> None:
+    """Tests that api.validate and api.generate create a KubernetesPodOperator
+    for examples/pipeline-dbt-isolated.yml without parse-time GCS RPCs.
+    """
+    example_path = os.path.join(
+        _PROJECT_ROOT, "examples/pipeline-dbt-isolated.yml"
+    )
+
+    def _reject_dbt_project_rpc(self, path):
+        if "dbt_project" in path:
+            raise AssertionError(f"Unexpected parse-time GCS RPC for {path}")
+        return f"gs://your-bucket-name/{os.path.basename(path)}"
+
+    monkeypatch.setattr(
+        file_manager.FileManager, "get_blob_reference", _reject_dbt_project_rpc
+    )
+    monkeypatch.setattr(
+        file_manager.FileManager,
+        "to_gcs_uri",
+        lambda self, path: (
+            f"gs://your-bucket-name/bundle/{os.path.basename(path)}"
+        ),
+    )
+
+    api.validate(example_path)
+
+    globals_dict = {}
+    api.generate(example_path, globals_dict)
+
+    assert "pipeline-dbt-isolated" in globals_dict
+    dag = globals_dict["pipeline-dbt-isolated"]
+    assert isinstance(dag, DAG)
+
+    tasks_map = {t.task_id: t for t in dag.tasks}
+    assert "dbt-isolated-action" in tasks_map
+    dbt_task = tasks_map["dbt-isolated-action"]
+    assert isinstance(dbt_task, KubernetesPodOperator)
+    assert (
+        dbt_task.image
+        == "us-docker.pkg.dev/your-gcp-project-id/dbt-repo/dbt-executor:latest"
+    )
+    assert dbt_task.namespace == "composer-user-workloads"
+    assert dbt_task.container_resources is not None
+    assert dbt_task.container_resources.requests == {"cpu": "1", "memory": "2Gi"}
+    assert dbt_task.container_resources.limits == {"cpu": "1", "memory": "2Gi"}
+    assert dbt_task.cmds == ["python3", "-c"]
+
+    actual_env = {ev.name: ev.value for ev in dbt_task.env_vars}
+    assert actual_env == {
+        "DBT_PROJECT_GCS_PATH": "gs://your-bucket-name/bundle/dbt_project",
+        "DBT_OUTPUT_GCS_URI": (
+            "gs://your-bucket-name/dbt-outputs/"
+            "unknown_bundle/versions/unknown_version/pipeline-dbt-isolated/"
+            "{{ run_id }}/dbt-isolated-action/"
+        ),
+        "DBT_INV_0_VAR_amount": "80",
+        "DBT_KPO_PLAN": (
+            '[{"arg_count": 18, "extra_args_count": 0, '
+            '"vars": {"amount": "DBT_INV_0_VAR_amount"}}]'
+        ),
+    }
+
+    assert dbt_task.arguments[1:] == [
+        "dbt",
+        "build",
+        "--project-dir",
+        ".",
+        "--profiles-dir",
+        ".",
+        "--target-path",
+        "./target",
+        "--log-path",
+        "./logs",
+        "--select",
+        "model_1_stg",
+        "model_2_vip",
+        "--fail-fast",
+        "--threads",
+        "2",
+        "--target",
+        "prod",
+    ]

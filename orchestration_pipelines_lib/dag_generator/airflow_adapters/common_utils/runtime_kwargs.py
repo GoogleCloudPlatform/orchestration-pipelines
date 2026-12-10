@@ -18,24 +18,34 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import functools
+import importlib.resources
 import json
 import os
+import re
 import shlex
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from kubernetes.client import models as k8s
 
 from orchestration_pipelines_lib.internal_models.actions import (
     AIActionModel,
     AirflowActionModel,
     BqOperationActionModel,
+    ComputeResourcesModel,
     DataformActionModel,
     DataIngestionActionModel,
     DataprocOperatorActionModel,
     DBTActionModel,
+    DbtInvocationModel,
+    DbtIsolatedExecutionModel,
     OrchestrationPipelineActionModel,
     PythonScriptActionModel,
     PythonVirtualenvActionModel,
 )
+from orchestration_pipelines_lib.scripts import dbt_wrapper
 from orchestration_pipelines_lib.utils.dict_utils import iso_to_timestamp_dict
 from orchestration_pipelines_lib.utils.duration_utils import (
     duration_to_timedelta,
@@ -210,6 +220,164 @@ def build_dbt_op_kwargs(
             "async_mode": catalog_config.async_mode,
         }
     return op_kwargs
+
+
+DBT_KPO_RUNNER_CMDS = ("python3", "-c")
+_DBT_KPO_VAR_KEY_RE = re.compile(r"^[A-Za-z0-9_]+$")
+
+
+@functools.lru_cache(maxsize=1)
+def _load_dbt_kpo_runner_script() -> str:
+    """Loads the standalone dbt KPO runner script source."""
+    return (
+        importlib.resources.files("orchestration_pipelines_lib.scripts")
+        .joinpath("dbt_kpo_runner.py")
+        .read_text(encoding="utf-8")
+    )
+
+
+def _dbt_kpo_var_env_name(inv_idx: int, key: str) -> str:
+    """Returns a deterministic, K8s-safe env var name for a dbt `--vars` key."""
+    if _DBT_KPO_VAR_KEY_RE.fullmatch(key):
+        return f"DBT_INV_{inv_idx}_VAR_{key}"
+    return f"DBT_INV_{inv_idx}_VARX_{key.encode('utf-8').hex()}"
+
+
+def _extract_kpo_args_plan(
+    inv_idx: int,
+    raw_args: Mapping[str, Any],
+    env_vars: dict[str, str],
+) -> tuple[dict[str, Any], list[tuple[list[str | int], str]]]:
+    """Extracts string leaves from dbt `--args` into env vars for Jinja safety."""
+    patches: list[tuple[list[str | int], str]] = []
+
+    def _walk(value: Any, path: list[str | int]) -> Any:
+        if isinstance(value, str):
+            env_key = f"DBT_INV_{inv_idx}_ARG_{len(patches)}"
+            env_vars[env_key] = value
+            patches.append((path, env_key))
+            return None
+        if isinstance(value, Mapping):
+            return {k: _walk(v, [*path, k]) for k, v in value.items()}
+        if isinstance(value, (list, tuple)):
+            return [_walk(v, [*path, i]) for i, v in enumerate(value)]
+        return value
+
+    skeleton = _walk(raw_args, [])
+    return skeleton, patches
+
+
+def _build_dbt_kpo_invocation_args(
+    invocation: DbtInvocationModel,
+    executable: str = "dbt",
+) -> list[str]:
+    """Builds the argv list for a single dbt KPO invocation (excluding `--vars` and `--args`)."""
+    inv_dict = {
+        f.name: getattr(invocation, f.name)
+        for f in dataclasses.fields(invocation)
+    }
+    cli_args = dbt_wrapper.build_cli_args(
+        inv_dict,
+        project_dir=".",
+        profiles_dir=".",
+        target_path="./target",
+        log_path="./logs",
+        split_selectors=True,
+        include_vars=False,
+        include_args=False,
+    )
+    return [executable, *cli_args]
+
+
+def _extract_kpo_env_dict(env_vars: Any) -> dict[str, str]:
+    """Extracts a `{name: value}` dict from KPO `env_vars`."""
+    if isinstance(env_vars, Mapping):
+        return {str(k): str(v) for k, v in env_vars.items() if v is not None}
+    extracted: dict[str, str] = {}
+    if isinstance(env_vars, Sequence) and not isinstance(
+        env_vars, (str, bytes)
+    ):
+        for item in env_vars:
+            if isinstance(item, Mapping):
+                name = item.get("name")
+                value = item.get("value")
+            else:
+                name = getattr(item, "name", None)
+                value = getattr(item, "value", None)
+            if isinstance(name, str) and value is not None:
+                extracted[name] = str(value)
+    return extracted
+
+
+def build_k8s_container_resources(
+    resources: ComputeResourcesModel | None,
+) -> k8s.V1ResourceRequirements | None:
+    """Builds Kubernetes V1ResourceRequirements from ComputeResourcesModel.
+
+    Returns None when `resources` is None or neither `cpu` nor `memory` is set,
+    leaving Pod resource requests and limits unset.
+    """
+    if not resources or (not resources.cpu and not resources.memory):
+        return None
+    from kubernetes.client import models as k8s
+
+    res_map: dict[str, str] = {}
+    if resources.cpu:
+        res_map["cpu"] = resources.cpu
+    if resources.memory:
+        res_map["memory"] = resources.memory
+    return k8s.V1ResourceRequirements(requests=res_map, limits=dict(res_map))
+
+
+def build_dbt_kpo_env_and_args(
+    action: DBTActionModel,
+    *,
+    output_gcs_uri: str | None = None,
+) -> tuple[dict[str, str], list[str]]:
+    """Builds `(env_vars, arguments)` for dbt `KubernetesPodOperator` tasks."""
+    if not isinstance(action.source, DbtIsolatedExecutionModel):
+        raise TypeError(
+            "Expected DbtIsolatedExecutionModel for isolated "
+            f"execution, got {type(action.source).__name__}."
+        )
+
+    env_vars: dict[str, str] = {
+        "DBT_PROJECT_GCS_PATH": action.source.project_directory_path.rstrip(
+            "/"
+        ),
+    }
+    if output_gcs_uri:
+        env_vars["DBT_OUTPUT_GCS_URI"] = f"{output_gcs_uri.rstrip('/')}/"
+
+    invocations = action.invocations or [DbtInvocationModel(command="run")]
+    arguments: list[str] = [_load_dbt_kpo_runner_script()]
+    plan: list[dict[str, Any]] = []
+    for inv_idx, inv in enumerate(invocations):
+        inv_args = _build_dbt_kpo_invocation_args(inv)
+        arguments.extend(inv_args)
+        merged_vars = (dict(action.params) if action.params else {}) | (
+            dict(inv.vars) if inv.vars else {}
+        )
+        var_env_map: dict[str, str] = {}
+        for key, val in merged_vars.items():
+            env_key = _dbt_kpo_var_env_name(inv_idx, key)
+            env_vars[env_key] = str(val)
+            var_env_map[key] = env_key
+        entry: dict[str, Any] = {
+            "arg_count": len(inv_args),
+            "extra_args_count": len(inv.extra_args or ()),
+            "vars": var_env_map,
+        }
+        if inv.args:
+            args_skeleton, arg_patches = _extract_kpo_args_plan(
+                inv_idx, inv.args, env_vars
+            )
+            entry["args"] = args_skeleton
+            if arg_patches:
+                entry["arg_patches"] = arg_patches
+        plan.append(entry)
+    env_vars["DBT_KPO_PLAN"] = json.dumps(plan, sort_keys=True)
+    return env_vars, arguments
 
 
 def _split_destination_table(destination_table: str) -> list[str]:
@@ -490,7 +658,43 @@ def python_kwargs(
 def dbt_kwargs(
     action: DBTActionModel, defaults: Any, context: RuntimeKwargsContext
 ) -> dict[str, Any]:
-    """Builds runtime kwargs for dbt PythonOperator tasks."""
+    """Builds runtime kwargs for dbt PythonOperator and KPO tasks."""
+    if action.execution_mode == "isolated":
+        from kubernetes.client import models as k8s
+
+        if not isinstance(action.source, DbtIsolatedExecutionModel):
+            raise TypeError(
+                "Expected DbtIsolatedExecutionModel for isolated "
+                f"execution, got {type(action.source).__name__}."
+            )
+        cur_env = _extract_kpo_env_dict(
+            getattr(context.operator, "env_vars", None)
+        )
+        output_gcs_uri = cur_env.get("DBT_OUTPUT_GCS_URI")
+        env_vars, arguments = build_dbt_kpo_env_and_args(
+            action,
+            output_gcs_uri=output_gcs_uri,
+        )
+        if context.is_resolved and cur_env:
+            base_env, _ = build_dbt_kpo_env_and_args(
+                context.base_action,
+                output_gcs_uri=output_gcs_uri,
+            )
+            env_vars = merge_rendered(cur_env, base_env, env_vars)
+        kwargs: dict[str, Any] = {
+            "image": action.source.custom_image_uri,
+            "env_vars": [
+                k8s.V1EnvVar(name=k, value=v) for k, v in env_vars.items()
+            ],
+            "arguments": arguments,
+        }
+        container_resources = build_k8s_container_resources(
+            action.source.resources
+        )
+        if container_resources is not None:
+            kwargs["container_resources"] = container_resources
+        return kwargs
+
     current_op_kwargs = getattr(context.operator, "op_kwargs", None)
     output_gcs_uri = (
         current_op_kwargs.get("output_gcs_uri")

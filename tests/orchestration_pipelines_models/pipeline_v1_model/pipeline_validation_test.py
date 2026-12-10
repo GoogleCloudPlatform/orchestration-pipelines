@@ -24,6 +24,7 @@
 #
 """Unit tests for the PipelineValidator."""
 
+import re
 import types
 import unittest
 
@@ -44,7 +45,11 @@ from orchestration_pipelines_models.pipeline_v1_model.protos.orchestration_pipel
     AIAction,
     BigQueryDtsSpec,
     BigQueryEngine,
+    ComputeResources,
     DataIngestionAction,
+    DbtFrameworkSpec,
+    DbtIsolatedExecution,
+    DbtKnowledgeCatalogConfig,
     Defaults,
     ExecutionConfig,
     ExponentialBackoffStrategy,
@@ -52,6 +57,8 @@ from orchestration_pipelines_models.pipeline_v1_model.protos.orchestration_pipel
     LocalEngine,
     OrchestrationPipeline,
     Parameter,
+    PipelineAction,
+    PipelineFramework,
     PipelineRunner,
     PysparkAction,
     PythonAction,
@@ -1702,6 +1709,197 @@ def test_is_field_repeated_supports_is_repeated_and_label(
     result = PipelineValidator.is_field_repeated(field)
 
     assert result is expected
+
+
+def _make_dbt_isolated_action(
+    isolated_kwargs=None,
+    *,
+    omit_runtime=False,
+    dbt_kwargs=None,
+):
+    defaults = {
+        "project_directory_path": "dbt_project",
+    }
+    if not omit_runtime:
+        defaults["custom_image_uri"] = "us-docker.pkg.dev/proj/repo/dbt:1.0"
+    if isolated_kwargs is not None:
+        defaults.update(isolated_kwargs)
+    spec_kwargs = {"isolated": DbtIsolatedExecution(**defaults)}
+    if dbt_kwargs is not None:
+        spec_kwargs.update(dbt_kwargs)
+    return Action(
+        pipeline=PipelineAction(
+            name="dbt_isolated_step",
+            framework=PipelineFramework(dbt=DbtFrameworkSpec(**spec_kwargs)),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "isolated_kwargs",
+    [
+        {},
+        {"resources": {"cpu": "1", "memory": "2Gi"}},
+        {"resources": {"cpu": "500m"}},
+        {"resources": {"memory": "1024Mi"}},
+        {"custom_image_uri": "my-reg.example.com:5000/org/dbt@sha256:abc123"},
+        {"custom_image_uri": "gcr.io/my-proj/dbt:{{ ds_nodash }}"},
+    ],
+)
+def test_dbt_isolated_valid_configs_succeed(base_pipeline, isolated_kwargs):
+    """Tests valid DbtIsolatedExecution configs pass validation."""
+    kwargs = dict(isolated_kwargs)
+    if "resources" in kwargs:
+        kwargs["resources"] = ComputeResources(**kwargs["resources"])
+    base_pipeline.actions.append(
+        _make_dbt_isolated_action(isolated_kwargs=kwargs)
+    )
+    PipelineValidator.validate(base_pipeline)
+
+
+@pytest.mark.parametrize(
+    ("action_kwargs", "expected_field"),
+    [
+        ({"omit_runtime": True}, "isolated.runtime"),
+        (
+            {"isolated_kwargs": {"custom_image_uri": ""}},
+            "isolated.custom_image_uri",
+        ),
+        (
+            {"isolated_kwargs": {"custom_image_uri": "dbt:latest"}},
+            "isolated.custom_image_uri",
+        ),
+        (
+            {"isolated_kwargs": {"custom_image_uri": "invalid"}},
+            "isolated.custom_image_uri",
+        ),
+        (
+            {"isolated_kwargs": {"custom_image_uri": "localhost/dbt"}},
+            "isolated.custom_image_uri",
+        ),
+        (
+            {"isolated_kwargs": {"custom_image_uri": "gcr.io/"}},
+            "isolated.custom_image_uri",
+        ),
+        (
+            {"isolated_kwargs": {"custom_image_uri": "gcr.io/proj/img --bad"}},
+            "isolated.custom_image_uri",
+        ),
+        (
+            {
+                "isolated_kwargs": {
+                    "custom_image_uri": "gcr.io/my-proj/dbt:{{ ds\n }}"
+                }
+            },
+            "isolated.custom_image_uri",
+        ),
+        (
+            {"isolated_kwargs": {"custom_image_uri": "gcr.io/my-proj/dbt:{bad"}},
+            "isolated.custom_image_uri",
+        ),
+        (
+            {"isolated_kwargs": {"project_directory_path": ""}},
+            "isolated.project_directory_path",
+        ),
+        (
+            {
+                "dbt_kwargs": {
+                    "knowledge_catalog": DbtKnowledgeCatalogConfig(
+                        entry_group="my-group"
+                    )
+                }
+            },
+            "knowledge_catalog",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(cpu="0")}},
+            "isolated.resources.cpu",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(cpu="0m")}},
+            "isolated.resources.cpu",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(cpu="-1")}},
+            "isolated.resources.cpu",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(cpu="500M")}},
+            "isolated.resources.cpu",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(cpu="2Gi")}},
+            "isolated.resources.cpu",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(cpu="abc")}},
+            "isolated.resources.cpu",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(memory="0")}},
+            "isolated.resources.memory",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(memory="0Gi")}},
+            "isolated.resources.memory",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(memory="-1Gi")}},
+            "isolated.resources.memory",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(memory="2gb")}},
+            "isolated.resources.memory",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(memory="512K")}},
+            "isolated.resources.memory",
+        ),
+        (
+            {"isolated_kwargs": {"resources": ComputeResources(memory="abc")}},
+            "isolated.resources.memory",
+        ),
+    ],
+    ids=[
+        "missing_runtime",
+        "empty_image",
+        "image_no_registry",
+        "image_bare_word",
+        "image_localhost",
+        "image_empty_path",
+        "image_with_whitespace",
+        "image_jinja_newline",
+        "image_unmatched_brace",
+        "missing_project_dir",
+        "isolated_with_kc",
+        "cpu_zero",
+        "cpu_zero_m",
+        "cpu_negative",
+        "cpu_upper_M",
+        "cpu_memory_unit",
+        "cpu_alpha",
+        "mem_zero",
+        "mem_zero_gi",
+        "mem_negative",
+        "mem_lowercase_gb",
+        "mem_upper_K",
+        "mem_alpha",
+    ],
+)
+def test_dbt_isolated_invalid_configs_fail(
+    base_pipeline, action_kwargs, expected_field
+):
+    """Tests DbtIsolatedExecution validation rejects invalid configs."""
+    base_pipeline.actions.append(_make_dbt_isolated_action(**action_kwargs))
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"Error for field 'actions\[2\]\.pipeline\.framework\.dbt\."
+            + re.escape(expected_field)
+            + "'"
+        ),
+    ):
+        PipelineValidator.validate(base_pipeline)
 
 
 if __name__ == "__main__":

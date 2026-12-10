@@ -284,6 +284,22 @@ Orchestrates third-party transformation frameworks.
       - `select_models` (`repeated string`): **[DEPRECATED]** Models to run
         (equivalent to `--select`). Use `invocations` instead.
       - `tags` (`repeated string`): **[DEPRECATED]** dbt tags to filter.
+    - `isolated` (`DbtIsolatedExecution`, supported on `airflow >= 2.9`):
+      Executes dbt in an isolated container (via `KubernetesPodOperator` on
+      Airflow).
+      - `project_directory_path` (string, **Required**): Relative path or GCS
+        URI to the dbt project folder (downloaded into the container at
+        startup).
+      - `runtime` (`oneof`, **Required**):
+        - `custom_image_uri` (string): Customer-provided container image URI
+          (e.g., Artifact Registry / GCR) bundling `dbt-core`, database
+          adapters (e.g., `dbt-bigquery`), and `google-cloud-cli`.
+      - `resources` (`ComputeResources`, optional): Compute resource boundaries
+        mapped to Kubernetes Pod requests and limits.
+        - `cpu` (string, optional): Requested CPU (e.g., `"1"`, `"500m"`,
+          `"2"`).
+        - `memory` (string, optional): Requested memory (e.g., `"2Gi"`,
+          `"1024Mi"`, `"4G"`).
     - `output_gcs_uri` (string, optional): GCS URI (`gs://...`) where dbt
       `target/` and `logs/` artifacts are uploaded after execution. Defaults
       to the Composer environment's bucket under
@@ -359,7 +375,8 @@ Orchestrates third-party transformation frameworks.
   - `labels` (`map<string, string>`): Labels to apply. Note: currently not
     supported when executing DBT or Dataform using Dataform Service.
 - **Examples**:
-  - [pipeline-dbt.yml (dbt)](../examples/pipeline-dbt.yml)
+  - [pipeline-dbt.yml (dbt on Airflow worker)](../examples/pipeline-dbt.yml)
+  - [pipeline-dbt-isolated.yml (dbt isolated / Kubernetes)](../examples/pipeline-dbt-isolated.yml)
   - [pipeline-dataform-service.yml (Dataform Service)](../examples/pipeline-dataform-service.yml)
   - [pipeline-dataform-local.yml (Dataform Local)](../examples/pipeline-dataform-local.yml)
 

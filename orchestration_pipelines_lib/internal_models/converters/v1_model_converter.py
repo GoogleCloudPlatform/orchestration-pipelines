@@ -136,6 +136,10 @@ class _PassthroughFileManager:
     def resolve_to_gcs_uri(file_path: Any) -> str:
         return str(file_path)
 
+    @staticmethod
+    def to_gcs_uri(resolved_path: Any) -> str:
+        return str(resolved_path)
+
 
 class ConverterV1ToInternal:
     """Converts v1 pipeline models (protobufs) to internal models."""
@@ -1155,6 +1159,64 @@ class ConverterV1ToInternal:
                     output_gcs_uri=dbt.output_gcs_uri or None,
                     knowledge_catalog=knowledge_catalog,
                 )
+            if execution_type == "isolated":
+                if dbt.HasField("knowledge_catalog"):
+                    raise ValueError(
+                        f"Action {action.name}: 'knowledge_catalog' is not yet "
+                        "supported when executing dbt in isolated mode "
+                        "('isolated')."
+                    )
+                isolated = dbt.isolated
+                runtime_type = isolated.WhichOneof("runtime")
+                if (
+                    runtime_type != "custom_image_uri"
+                    or not isolated.custom_image_uri
+                ):
+                    raise ValueError(
+                        f"Action {action.name}: Isolated DBT execution "
+                        "requires 'custom_image_uri'."
+                    )
+                resources = None
+                if isolated.HasField("resources") and (
+                    isolated.resources.cpu or isolated.resources.memory
+                ):
+                    resources = internal_actions.ComputeResourcesModel(
+                        cpu=isolated.resources.cpu or None,
+                        memory=isolated.resources.memory or None,
+                    )
+                params = dict(action.params) if action.params else None
+                resolved_project_path = self.file_manager.resolve_path(
+                    isolated.project_directory_path
+                )
+                gcs_project_path = (
+                    self.file_manager.to_gcs_uri(resolved_project_path)
+                    if resolved_project_path is not None
+                    else ""
+                )
+                if dbt.invocations:
+                    invocations = self._convert_dbt_invocations(dbt.invocations)
+                else:
+                    invocations = [
+                        internal_actions.DbtInvocationModel(command="run")
+                    ]
+                return internal_actions.DBTActionModel(
+                    **base_kwargs,
+                    type="dbt_pipeline",
+                    engine="dbt",
+                    execution_mode="isolated",
+                    source=internal_actions.DbtIsolatedExecutionModel(
+                        project_directory_path=gcs_project_path,
+                        custom_image_uri=isolated.custom_image_uri,
+                        resources=resources,
+                    ),
+                    params=params,
+                    invocations=invocations,
+                    output_gcs_uri=dbt.output_gcs_uri or None,
+                )
+            raise ValueError(
+                f"Action {action.name}: Unknown or missing DBT execution "
+                f"mode: {execution_type}"
+            )
         elif framework_type == "dataform":
             dataform = action.framework.dataform
             execution_type = dataform.WhichOneof("execution")

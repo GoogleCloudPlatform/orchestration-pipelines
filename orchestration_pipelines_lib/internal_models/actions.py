@@ -193,6 +193,23 @@ class DbtLocalExecutionModel:
 
 
 @dataclass
+class ComputeResourcesModel:
+    """Compute resource boundaries for isolated container executions."""
+
+    cpu: str | None = None
+    memory: str | None = None
+
+
+@dataclass
+class DbtIsolatedExecutionModel:
+    """Configuration for isolated container (KPO) DBT execution."""
+
+    project_directory_path: str
+    custom_image_uri: str
+    resources: ComputeResourcesModel | None = None
+
+
+@dataclass
 class DbtInvocationModel:
     """Configuration for a single structured DBT CLI invocation."""
 
@@ -229,8 +246,8 @@ class DBTActionModel(ActionBaseModel):
 
     type: Literal["dbt_pipeline"]
     engine: Literal["dbt"]
-    execution_mode: Literal["local"]
-    source: DbtLocalExecutionModel
+    execution_mode: Literal["local", "isolated"]
+    source: DbtLocalExecutionModel | DbtIsolatedExecutionModel
     params: dict[str, str] | None = None
     invocations: list[DbtInvocationModel] | None = None
     output_gcs_uri: str | None = None

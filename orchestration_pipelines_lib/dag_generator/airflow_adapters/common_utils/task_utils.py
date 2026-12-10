@@ -44,6 +44,7 @@ from orchestration_pipelines_lib.internal_models.actions import (
     DataIngestionActionModel,
     DataprocOperatorActionModel,
     DBTActionModel,
+    DbtIsolatedExecutionModel,
     OrchestrationPipelineActionModel,
     PythonScriptActionModel,
     PythonVirtualenvActionModel,
@@ -257,13 +258,94 @@ def _get_base_gcs_output_uri(action: Any) -> str | None:
     return None
 
 
+def _resolve_dbt_output_gcs_uri(action: DBTActionModel, dag: DAG) -> str | None:
+    """Resolves the per-run GCS output URI for a dbt action."""
+    base_gcs_output_uri = _get_base_gcs_output_uri(action)
+    if not base_gcs_output_uri:
+        return None
+    bundle_id, version_id, pipeline_id = get_pipeline_metadata(dag)
+    return (
+        f"{base_gcs_output_uri}/{bundle_id}/versions/{version_id}/"
+        f"{pipeline_id}/{{{{ run_id }}}}/{action.name}/"
+    )
+
+
+def create_kubernetes_dbt_task(
+    action: DBTActionModel,
+    pipeline: PipelineModel,
+    dag: DAG,
+) -> Any:
+    """Converts a dbt action into a KubernetesPodOperator.
+
+    Args:
+        action: The dbt action model configuration with kubernetes source.
+        pipeline: The pipeline model configuration.
+        dag: The Airflow DAG instance.
+
+    Returns:
+        An instantiated KubernetesPodOperator wrapped with observability.
+
+    Raises:
+        RuntimeError: If operator instantiation fails.
+    """
+    from airflow.providers.cncf.kubernetes.operators.pod import (
+        KubernetesPodOperator,
+    )
+
+    with wrap_task_creation_error(action.name):
+        if not isinstance(action.source, DbtIsolatedExecutionModel):
+            raise TypeError(
+                "Expected DbtIsolatedExecutionModel for isolated "
+                f"execution, got {type(action.source).__name__}."
+            )
+
+        isolated_source = action.source
+        output_gcs_uri = _resolve_dbt_output_gcs_uri(action, dag)
+        env_vars, arguments = runtime_kwargs.build_dbt_kpo_env_and_args(
+            action,
+            output_gcs_uri=output_gcs_uri,
+        )
+        container_resources = runtime_kwargs.build_k8s_container_resources(
+            isolated_source.resources
+        )
+
+        ObservableKubernetesPodOperator = wrap_operator(
+            KubernetesPodOperator,
+            ActionExecutionType.from_action_type(action.type),
+            ActionExecutionEngine.LOCAL,
+            get_pipeline_metadata,
+        )
+
+        return ObservableKubernetesPodOperator(
+            task_id=action.name,
+            name="dbt-runner",
+            namespace="composer-user-workloads",
+            image=isolated_source.custom_image_uri,
+            container_resources=container_resources,
+            env_vars=env_vars,
+            cmds=list(runtime_kwargs.DBT_KPO_RUNNER_CMDS),
+            arguments=arguments,
+            get_logs=True,
+            config_file="/home/airflow/composer_kube_config",
+            execution_timeout=(
+                duration_to_timedelta(action.execution_timeout)
+                if action.execution_timeout
+                else None
+            ),
+            trigger_rule=action.trigger_rule,
+            doc_md=json.dumps({"op_action_name": action.name}),
+            dag=dag,
+            **get_action_retry_kwargs(action),
+        )
+
+
 def create_dbt_task(
     get_operator: Callable[[], type],
     action: DBTActionModel,
     pipeline: PipelineModel,
     dag: DAG,
 ) -> Any:
-    """Converts an action into a PythonOperator for dbt.
+    """Converts a dbt action into a PythonOperator or KubernetesPodOperator.
 
     Args:
         get_operator: Callable returning the Airflow PythonOperator class.
@@ -277,15 +359,11 @@ def create_dbt_task(
     Raises:
         RuntimeError: If operator instantiation fails.
     """
+    if action.execution_mode == "isolated":
+        return create_kubernetes_dbt_task(action, pipeline, dag=dag)
+
     with wrap_task_creation_error(action.name):
-        base_gcs_output_uri = _get_base_gcs_output_uri(action)
-        output_gcs_uri = None
-        if base_gcs_output_uri:
-            bundle_id, version_id, pipeline_id = get_pipeline_metadata(dag)
-            output_gcs_uri = (
-                f"{base_gcs_output_uri}/{bundle_id}/versions/{version_id}/"
-                f"{pipeline_id}/{{{{ run_id }}}}/{action.name}/"
-            )
+        output_gcs_uri = _resolve_dbt_output_gcs_uri(action, dag)
         op_kwargs = runtime_kwargs.build_dbt_op_kwargs(
             action, pipeline.defaults, output_gcs_uri=output_gcs_uri
         )

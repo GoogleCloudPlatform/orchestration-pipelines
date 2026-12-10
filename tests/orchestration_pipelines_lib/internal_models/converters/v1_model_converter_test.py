@@ -1411,6 +1411,144 @@ class TestConverterV1ToInternal(unittest.TestCase):
             ),
         )
 
+    def test_convert_pipeline_action_dbt_isolated_minimal(self):
+        """Tests conversion of a minimal DBT isolated execution action."""
+        dbt_action = v1_protos.PipelineAction(
+            name="dbt-k8s-task",
+            params={"env": "prod"},
+            framework=v1_protos.PipelineFramework(
+                dbt=v1_protos.DbtFrameworkSpec(
+                    isolated=v1_protos.DbtIsolatedExecution(
+                        custom_image_uri="us-docker.pkg.dev/proj/repo/dbt:1.0",
+                        project_directory_path="dbt/project",
+                    ),
+                    output_gcs_uri="gs://out-bucket/dbt/",
+                )
+            ),
+        )
+
+        internal_dbt = self.converter._convert_pipeline_action(
+            dbt_action, self.defaults
+        )
+
+        self.assertIsInstance(internal_dbt, internal_actions.DBTActionModel)
+        self.assertEqual(internal_dbt.execution_mode, "isolated")
+        self.assertEqual(
+            internal_dbt.source,
+            internal_actions.DbtIsolatedExecutionModel(
+                project_directory_path="gs://bucket/resolved/dbt/project",
+                custom_image_uri="us-docker.pkg.dev/proj/repo/dbt:1.0",
+                resources=None,
+            ),
+        )
+        self.assertEqual(
+            internal_dbt.invocations,
+            [internal_actions.DbtInvocationModel(command="run")],
+        )
+        self.assertEqual(internal_dbt.params, {"env": "prod"})
+        self.assertEqual(internal_dbt.output_gcs_uri, "gs://out-bucket/dbt/")
+        self.assertIsNone(internal_dbt.knowledge_catalog)
+        self.file_manager.resolve_path.assert_called_once_with("dbt/project")
+        self.file_manager.to_gcs_uri.assert_called_once_with(
+            "resolved/dbt/project"
+        )
+        self.file_manager.resolve_to_gcs_uri.assert_not_called()
+        self.file_manager.get_blob_reference.assert_not_called()
+
+    def test_convert_pipeline_action_dbt_isolated_with_invocations_and_resources(
+        self,
+    ):
+        """Tests conversion of DBT isolated action with resources and invocations."""
+        dbt_action = v1_protos.PipelineAction(
+            name="dbt-k8s-custom",
+            framework=v1_protos.PipelineFramework(
+                dbt=v1_protos.DbtFrameworkSpec(
+                    isolated=v1_protos.DbtIsolatedExecution(
+                        custom_image_uri="us-docker.pkg.dev/proj/repo/dbt:1.0",
+                        project_directory_path="dbt/project",
+                        resources=v1_protos.ComputeResources(
+                            cpu="500m",
+                            memory="2Gi",
+                        ),
+                    ),
+                    invocations=[
+                        v1_protos.DbtInvocation(
+                            command="build",
+                            select=["model_a"],
+                            fail_fast=True,
+                        )
+                    ],
+                )
+            ),
+        )
+
+        internal_dbt = self.converter._convert_pipeline_action(
+            dbt_action, self.defaults
+        )
+
+        self.assertEqual(
+            internal_dbt.source.resources,
+            internal_actions.ComputeResourcesModel(cpu="500m", memory="2Gi"),
+        )
+        self.assertEqual(len(internal_dbt.invocations), 1)
+        self.assertEqual(internal_dbt.invocations[0].command, "build")
+
+    def test_convert_pipeline_action_dbt_isolated_missing_runtime_fails(self):
+        """Tests DBT isolated action without custom_image_uri raises ValueError."""
+        dbt_action = v1_protos.PipelineAction(
+            name="dbt-k8s-no-img",
+            framework=v1_protos.PipelineFramework(
+                dbt=v1_protos.DbtFrameworkSpec(
+                    isolated=v1_protos.DbtIsolatedExecution(
+                        project_directory_path="dbt/project",
+                    ),
+                )
+            ),
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "Isolated DBT execution requires 'custom_image_uri'",
+        ):
+            self.converter._convert_pipeline_action(dbt_action, self.defaults)
+
+    def test_convert_pipeline_action_dbt_isolated_knowledge_catalog_unsupported(
+        self,
+    ):
+        """Tests DBT isolated rejects knowledge_catalog until KPO KC support is added."""
+        dbt_action = v1_protos.PipelineAction(
+            name="dbt-k8s-kc",
+            framework=v1_protos.PipelineFramework(
+                dbt=v1_protos.DbtFrameworkSpec(
+                    isolated=v1_protos.DbtIsolatedExecution(
+                        custom_image_uri="us-docker.pkg.dev/proj/repo/dbt:1.0",
+                        project_directory_path="dbt/project",
+                    ),
+                    knowledge_catalog=v1_protos.DbtKnowledgeCatalogConfig(
+                        entry_group="my-group",
+                    ),
+                )
+            ),
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "'knowledge_catalog' is not yet supported when executing dbt in isolated mode",
+        ):
+            self.converter._convert_pipeline_action(dbt_action, self.defaults)
+
+    def test_convert_pipeline_action_dbt_missing_execution_mode_fails(self):
+        """Tests DBT action without airflow_worker or isolated raises ValueError."""
+        dbt_action = v1_protos.PipelineAction(
+            name="dbt-no-exec",
+            framework=v1_protos.PipelineFramework(
+                dbt=v1_protos.DbtFrameworkSpec()
+            ),
+        )
+        with self.assertRaisesRegex(
+            ValueError,
+            "Unknown or missing DBT execution mode",
+        ):
+            self.converter._convert_pipeline_action(dbt_action, self.defaults)
+
     def test_convert_pipeline_action_dataform_local(self):
         """Tests conversion of a Dataform local execution action."""
         dataform_local_action = v1_protos.PipelineAction(
