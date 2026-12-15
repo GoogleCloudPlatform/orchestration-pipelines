@@ -15,7 +15,7 @@
 
 import os
 import unittest
-from unittest.mock import MagicMock, mock_open, patch
+from unittest.mock import MagicMock, patch
 
 from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils import (
     gcs_utils as util,
@@ -240,50 +240,6 @@ class GcsUtilsTest(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(ValueError):
                 util.get_run_notebook_gcs_path()
-
-    @patch("google.cloud.storage.Client")
-    def test_get_gcs_file_content(self, mock_storage_client):
-        """Test downloading and decoding GCS content."""
-        mock_blob = MagicMock()
-        mock_blob.download_as_string.return_value = b"hello cloud"
-        mock_storage_client.return_value.bucket.return_value.blob.return_value = mock_blob
-
-        content = util.get_gcs_file_content("gs://bucket/path/file.txt")
-
-        self.assertEqual(content, "hello cloud")
-        mock_blob.download_as_string.assert_called_once()
-
-    def test_read_local_file_content(self):
-        """Tests reading a file relative to DAGS_FOLDER with and without the env var."""
-        scenarios = [
-            # scenario_name, env_dict, expected_full_path
-            ("with_custom_env", {
-                "DAGS_FOLDER": "/custom/dags/path"
-            }, "/custom/dags/path/test_file.txt"),
-            ("with_default_env", {}, "/home/airflow/gcs/dags/test_file.txt")
-        ]
-
-        for name, env_dict, expected_path in scenarios:
-            with self.subTest(scenario=name):
-                m_open = mock_open(read_data="relative file content")
-
-                with patch("builtins.open", m_open):
-                    with patch.dict(os.environ, env_dict, clear=True):
-                        content = util.read_local_file_content("test_file.txt")
-
-                        self.assertEqual(content, "relative file content")
-                        m_open.assert_called_once_with(expected_path, encoding="utf-8")
-
-    def test_read_local_file_content_from_path(self):
-        """Tests reading a file from a direct, explicit path."""
-        m_open = mock_open(read_data="absolute file content")
-        test_path = "/absolute/path/to/my_data.json"
-
-        with patch("builtins.open", m_open):
-            content = util.read_local_file_content_from_path(test_path)
-
-            self.assertEqual(content, "absolute file content")
-            m_open.assert_called_once_with(test_path, encoding="utf-8")
 
 
 if __name__ == "__main__":

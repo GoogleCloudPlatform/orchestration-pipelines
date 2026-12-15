@@ -536,13 +536,8 @@ def test_generate_dag_for_dataproc_ephemeral_inline_pyspark_pipeline_success(
     assert delete_cluster_task.is_teardown
 
 
-@patch(
-    "orchestration_pipelines_lib.dag_generator.airflow_adapters."
-    "common_utils.gcs_utils.read_local_file_content_from_path"
-)
 @pytest.mark.usefixtures("mock_upload_notebook", "mock_gcs_bucket_env")
 def test_generate_dag_for_dataproc_ephemeral_relative_resource_profile_pyspark_pipeline_success(
-    mock_read_local: MagicMock,
     mock_fm_exists: MagicMock,
     mock_get_blob_ref: MagicMock,
 ) -> None:
@@ -553,7 +548,6 @@ def test_generate_dag_for_dataproc_ephemeral_relative_resource_profile_pyspark_p
     expected_dag_id = _get_expected_dag_id(pipeline_id)
     mock_fm_exists.side_effect = _get_dynamic_exists_side_effect(pipeline_id)
     mock_get_blob_ref.return_value = "gs://fake/path/to/script.py"
-    mock_read_local.return_value = "gceClusterConfig:\n  zoneUri: some-zone"
     globals_dict = {}
 
     api.generate_dags(

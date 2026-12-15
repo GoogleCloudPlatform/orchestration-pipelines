@@ -18,54 +18,7 @@ from __future__ import annotations
 
 import json
 import os
-from typing import TYPE_CHECKING, Any, Dict
-
-if TYPE_CHECKING:
-    from google.cloud.dataproc_v1.types import session_templates
-
-
-def get_session_template(
-    region: str, session_template_name: str
-) -> session_templates.SessionTemplate:
-    """Retrieves the session template using the Dataproc client.
-
-    Args:
-        region: The Google Cloud region to use for the API endpoint.
-        session_template_name: The fully qualified name of the session template.
-
-    Returns:
-        The retrieved SessionTemplate object.
-    """
-    from google.api_core.client_options import ClientOptions
-    from google.cloud.dataproc_v1 import (
-        GetSessionTemplateRequest,
-        SessionTemplateControllerClient,
-    )
-
-    client_options = ClientOptions(
-        api_endpoint=f"{region}-dataproc.googleapis.com:443"
-    )
-    client = SessionTemplateControllerClient(client_options=client_options)
-    request = GetSessionTemplateRequest(name=session_template_name)
-    return client.get_session_template(request=request)
-
-
-def sanitized(
-    session_template: session_templates.SessionTemplate,
-) -> session_templates.SessionTemplate:
-    """Removes unsupported fields for Batch Jobs.
-
-    Args:
-        session_template: The original session template to sanitize.
-
-    Returns:
-        The sanitized session template with unsupported fields removed.
-    """
-    if session_template.runtime_config and hasattr(
-        session_template.runtime_config, "repository_config"
-    ):
-        session_template.runtime_config.repository_config = None
-    return session_template
+from typing import Any, Dict
 
 
 def _normalize_output_uri_prefix(prefix: str) -> str:
