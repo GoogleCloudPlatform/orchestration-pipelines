@@ -109,7 +109,7 @@ from orchestration_pipelines_lib.utils.runtime_resolver import (
 from orchestration_pipelines_models.pipeline_v1_model import (
     orchestration_pipeline_builder,
 )
-from tests.conftest import IS_AIRFLOW_2
+from tests.conftest import IS_AIRFLOW_2, SKIP_IF_NO_CUSTOM_JOB
 
 if IS_AIRFLOW_2:
     from orchestration_pipelines_lib.dag_generator.airflow_adapters.airflow_2 import (  # noqa: E501
@@ -4002,6 +4002,7 @@ def vertex_custom_job_action() -> AIActionModel:
     )
 
 
+@SKIP_IF_NO_CUSTOM_JOB
 def test_create_ai_task_vertex_create_and_run_custom_job(
     vertex_custom_job_action, pipeline, sample_dag
 ):
@@ -4036,6 +4037,7 @@ def test_create_ai_task_vertex_create_and_run_custom_job(
     }
 
 
+@SKIP_IF_NO_CUSTOM_JOB
 def test_create_ai_task_vertex_create_and_run_custom_job_minimal(
     vertex_custom_job_action, pipeline, sample_dag
 ):
@@ -4058,6 +4060,7 @@ def test_create_ai_task_vertex_create_and_run_custom_job_minimal(
     assert task.custom_job == {"display_name": "minimal_custom_job"}
 
 
+@SKIP_IF_NO_CUSTOM_JOB
 def test_create_vertex_custom_job_task_raises_runtime_error_on_exception(
     vertex_custom_job_action,
     vertex_batch_inference_action,

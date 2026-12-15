@@ -29,6 +29,19 @@ from orchestration_pipelines_lib.utils import file_manager
 airflow_version = parse(importlib.metadata.version("apache-airflow"))
 IS_AIRFLOW_2 = airflow_version.major == 2
 
+try:
+    providers_google_version = parse(
+        importlib.metadata.version("apache-airflow-providers-google")
+    )
+    HAS_VERTEX_CUSTOM_JOB_OPERATOR = providers_google_version >= parse("22.5.0")
+except importlib.metadata.PackageNotFoundError:
+    HAS_VERTEX_CUSTOM_JOB_OPERATOR = False
+
+SKIP_IF_NO_CUSTOM_JOB = pytest.mark.skipif(
+    not HAS_VERTEX_CUSTOM_JOB_OPERATOR,
+    reason="Requires apache-airflow-providers-google>=22.5.0 (Airflow 2.11+)",
+)
+
 
 @pytest.fixture(autouse=True)
 def block_default_gcp_credentials() -> Iterator[None]:

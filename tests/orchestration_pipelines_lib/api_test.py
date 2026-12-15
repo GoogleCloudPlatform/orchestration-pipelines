@@ -46,7 +46,7 @@ from orchestration_pipelines_lib.utils import file_manager
 from orchestration_pipelines_lib.utils.runtime_resolver import (
     AirflowSkipException,
 )
-from tests.conftest import IS_AIRFLOW_2
+from tests.conftest import IS_AIRFLOW_2, SKIP_IF_NO_CUSTOM_JOB
 
 if IS_AIRFLOW_2:
     from orchestration_pipelines_lib.dag_generator.airflow_adapters.airflow_2 import (  # noqa: E501
@@ -830,6 +830,7 @@ def test_generate_with_dag_root_parameter() -> None:
     assert dag.dag_id == expected_dag_id
 
 
+@SKIP_IF_NO_CUSTOM_JOB
 def test_generate_vertex_ai_custom_job_pipeline() -> None:
     """Tests that api.generate creates a DAG with CreateCustomJobOperator."""
     example_path = os.path.join(

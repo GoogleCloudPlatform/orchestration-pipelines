@@ -22,6 +22,7 @@ import os
 import textwrap
 import types
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -46,7 +47,7 @@ from orchestration_pipelines_lib.utils import (
     file_manager,
     sql_validator,
 )
-from tests.conftest import IS_AIRFLOW_2
+from tests.conftest import IS_AIRFLOW_2, SKIP_IF_NO_CUSTOM_JOB
 
 if IS_AIRFLOW_2:
     from orchestration_pipelines_lib.dag_generator.airflow_adapters.airflow_2 import (  # noqa: E501
@@ -1068,20 +1069,6 @@ def test_trigger_pipeline_vertex_ai_and_airflow_task_runtime_binding(
                 modelName: "${'projects/' + parameters.proj + '/models/m1'}"
                 gcsSource: ["gs://bkt/in.jsonl"]
                 gcsDestinationPrefix: gs://bkt/out
-        - ai:
-            name: ai_custom
-            labels: {env: "${parameters.tbl}"}
-            agentPlatform:
-              createAndRunCustomJob:
-                impersonationChain: "${parameters.sas}"
-                customJob:
-                  displayName: train
-                  jobSpec:
-                    workerPoolSpecs:
-                      - machineSpec: {machineType: n1-standard-4}
-                        replicaCount: 1
-                        containerSpec:
-                          imageUri: "${'gcr.io/' + parameters.proj + '/train'}"
         - airflowTask:
             name: af_dyn
             dependsOn: [upstream]
@@ -1114,6 +1101,41 @@ def test_trigger_pipeline_vertex_ai_and_airflow_task_runtime_binding(
         tasks["ai_batch"].job_display_name,
         tasks["ai_batch"].model_name,
     ) == ("job_20261022", "projects/resolved-proj/models/m1")
+    assert (tasks["af_dyn"].doc, tasks["af_dyn"].task_id) == (
+        "resolved-doc",
+        "af_dyn",
+    )
+
+
+@SKIP_IF_NO_CUSTOM_JOB
+def test_vertex_ai_custom_job_runtime_binding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tests runtime binding for Vertex AI createAndRunCustomJob action."""
+    tasks = _run_pipeline_pre_execute(
+        tmp_path,
+        monkeypatch,
+        """\
+        - ai:
+            name: ai_custom
+            labels: {env: "${parameters.tbl}"}
+            agentPlatform:
+              createAndRunCustomJob:
+                impersonationChain: "${parameters.sas}"
+                customJob:
+                  displayName: train
+                  jobSpec:
+                    workerPoolSpecs:
+                      - machineSpec: {machineType: n1-standard-4}
+                        replicaCount: 1
+                        containerSpec:
+                          imageUri: "${'gcr.io/' + parameters.proj + '/train'}"
+        """,
+        parameters_yaml="""\
+        sas: {type: array, default: ["sa1@p.iam.gserviceaccount.com"]}
+        """,
+    )
+
     assert (
         tasks["ai_custom"].custom_job["job_spec"]["worker_pool_specs"][0][
             "container_spec"
@@ -1121,10 +1143,6 @@ def test_trigger_pipeline_vertex_ai_and_airflow_task_runtime_binding(
         == "gcr.io/resolved-proj/train"
     )
     assert tasks["ai_custom"].custom_job["labels"]["env"] == "orders"
-    assert (tasks["af_dyn"].doc, tasks["af_dyn"].task_id) == (
-        "resolved-doc",
-        "af_dyn",
-    )
 
 
 def test_runtime_kwargs_helpers_edge_cases():
