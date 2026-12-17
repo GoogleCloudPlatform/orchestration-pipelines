@@ -31,6 +31,7 @@ __all__ = [
     "SqlToken",
     "SqlTokenKind",
     "extract_bq_query_params",
+    "format_value_for_error",
     "interpolate_bq_query_params",
     "scan_sql_tokens",
     "validate_bq_destination_table_dict",
@@ -399,7 +400,7 @@ def scan_sql_tokens(
     return _SqlScanner(query, dialect=dialect).scan()
 
 
-def _format_value_for_error(
+def format_value_for_error(
     value: Any, *, max_len: int = _MAX_ERROR_VALUE_LENGTH
 ) -> str:
     """Formats a parameter value concisely for validation error messages."""
@@ -462,7 +463,7 @@ def _validate_bq_destination_part(name: str, value: Any) -> None:
     if not isinstance(value, str) or not validator(value):
         raise ValueError(
             f"Invalid BigQuery destinationTable part '{name}': "
-            f"{_format_value_for_error(value)}."
+            f"{format_value_for_error(value)}."
         )
 
 
@@ -555,13 +556,13 @@ def _validate_bq_backtick_param(name: str, value: str) -> None:
     if sep and not _BQ_PARTITION_DECORATOR_RE.fullmatch(decorator):
         raise ValueError(
             f"Invalid BigQuery partition decorator in parameter '{name}': "
-            f"{_format_value_for_error(value)}."
+            f"{format_value_for_error(value)}."
         )
 
     if not _has_valid_sql_ident_chars(base, extra_chars=".:"):
         raise ValueError(
             f"Invalid BigQuery identifier parameter '{name}': "
-            f"{_format_value_for_error(value)}."
+            f"{format_value_for_error(value)}."
         )
 
 
@@ -570,7 +571,7 @@ def _validate_bq_string_param(name: str, value: str) -> None:
     if _UNSAFE_SQL_STRING_RE.search(value):
         raise ValueError(
             f"Invalid SQL string parameter '{name}': "
-            f"{_format_value_for_error(value)}."
+            f"{format_value_for_error(value)}."
         )
 
 
@@ -585,7 +586,7 @@ def _validate_sql_code_param(name: str, value: str) -> None:
     if not value or not _UNQUOTED_SQL_VALUE_RE.fullmatch(value):
         raise ValueError(
             f"Invalid SQL unquoted parameter '{name}': "
-            f"{_format_value_for_error(value)}."
+            f"{format_value_for_error(value)}."
         )
 
 
@@ -685,7 +686,7 @@ def _validate_dataproc_sql_var_baseline(
     if not isinstance(name, str) or not _DATAPROC_SQL_KEY_RE.fullmatch(name):
         raise ValueError(
             "Invalid Dataproc SQL variable name: "
-            f"{_format_value_for_error(name)}."
+            f"{format_value_for_error(name)}."
         )
 
     # Intentionally stricter than SqlAction.params's map_value_regex: also
@@ -706,7 +707,7 @@ def _validate_dataproc_sql_var_baseline(
     ):
         raise ValueError(
             f"Invalid Dataproc SQL variable '{name}': "
-            f"{_format_value_for_error(value)}."
+            f"{format_value_for_error(value)}."
         )
 
     return name, value
@@ -725,7 +726,7 @@ def _validate_dataproc_backtick_var(name: str, value: str) -> None:
     ):
         raise ValueError(
             f"Invalid Dataproc SQL identifier variable '{name}': "
-            f"{_format_value_for_error(value)}."
+            f"{format_value_for_error(value)}."
         )
 
 
@@ -734,7 +735,7 @@ def _validate_dataproc_block_comment_var(name: str, value: str) -> None:
     if _BLOCK_COMMENT_DELIM_RE.search(value):
         raise ValueError(
             f"Invalid Dataproc SQL comment variable '{name}': "
-            f"{_format_value_for_error(value)}."
+            f"{format_value_for_error(value)}."
         )
 
 
@@ -1039,5 +1040,5 @@ def validate_dataproc_sql_variables(
         ):
             raise ValueError(
                 f"Invalid Dataproc SQL variable '{key}': "
-                f"{_format_value_for_error(val)}."
+                f"{format_value_for_error(val)}."
             )

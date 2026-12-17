@@ -49,6 +49,9 @@ from orchestration_pipelines_lib.utils import output_harvester as harvester
 from orchestration_pipelines_lib.utils.cel_evaluator import (
     evaluate_cel_expression as evaluate_cel_expression,
 )
+from orchestration_pipelines_lib.utils.dataform_validator import (
+    validate_local_dataform_operator,
+)
 from orchestration_pipelines_lib.utils.metrics import (
     ActionExecutionEngine,
     ActionExecutionType,
@@ -925,6 +928,12 @@ class RuntimeResolutionMixin:
                     variables,
                     query=getattr(self, "query", None),
                 )
+        elif (
+            getattr(self, "_op_action_type", None)
+            == ActionExecutionType.DATAFORM_PIPELINE
+            and getattr(self, "_op_engine", None) == ActionExecutionEngine.LOCAL
+        ):
+            validate_local_dataform_operator(self)
 
         super_pre_execute = getattr(super(), "pre_execute", None)
         if callable(super_pre_execute):

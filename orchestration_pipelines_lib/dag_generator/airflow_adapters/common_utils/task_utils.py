@@ -51,6 +51,7 @@ from orchestration_pipelines_lib.internal_models.actions import (
 )
 from orchestration_pipelines_lib.internal_models.pipeline import PipelineModel
 from orchestration_pipelines_lib.scripts.dbt_wrapper import invoke_dbt
+from orchestration_pipelines_lib.utils import dataform_validator
 from orchestration_pipelines_lib.utils.duration_utils import (
     duration_to_timedelta,
 )
@@ -1077,9 +1078,21 @@ def create_local_dataform_task(
             get_pipeline_metadata,
         )
 
+        if not (
+            isinstance(gcs_bucket_path_template, str)
+            and dataform_validator.has_jinja_template(gcs_bucket_path_template)
+        ):
+            gcs_bucket_path_template = (
+                dataform_validator.validate_local_dataform_gcs_path(
+                    gcs_bucket_path_template
+                )
+            )
+
         labels = getattr(action, "labels", None) or {}
         params = getattr(action, "params", None) or {}
-        dataform_cmd = runtime_kwargs.build_local_dataform_cmd(labels, params)
+        dataform_arguments = dataform_validator.build_local_dataform_arguments(
+            labels, params
+        )
 
         return ObservableKubernetesPodOperator(
             task_id=action.name,
@@ -1091,9 +1104,9 @@ def create_local_dataform_task(
             "@sha256:fd7cd9673fda5994f1f90bfb3170ff6aa5ae8ed862d"
             "8ea518dddc5c48f9bd8f4",
             env_vars={"GCS_BUCKET_PATH": gcs_bucket_path_template},
-            cmds=["/bin/sh", "-c"],
-            arguments=[dataform_cmd],
-            labels=labels,
+            cmds=list(dataform_validator.LOCAL_DATAFORM_SHELL_CMDS),
+            arguments=dataform_arguments,
+            labels=dict(labels),
             get_logs=True,
             config_file="/home/airflow/composer_kube_config",
             image_pull_policy="Always",

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import textwrap
 import types
 from collections.abc import Mapping
@@ -40,7 +41,11 @@ from orchestration_pipelines_lib.internal_models.actions import (
     DbtLineageModel,
     DbtLocalExecutionModel,
 )
-from orchestration_pipelines_lib.utils import file_manager, sql_validator
+from orchestration_pipelines_lib.utils import (
+    dataform_validator,
+    file_manager,
+    sql_validator,
+)
 from tests.conftest import IS_AIRFLOW_2
 
 if IS_AIRFLOW_2:
@@ -84,17 +89,27 @@ def _run_pipeline_pre_execute(
     parameters_yaml: str = "",
     xcoms: dict[str, Any] | None = None,
     post_render: Any = None,
+    dag_run_conf: Mapping[str, Any] | None = None,
+    variables: Mapping[str, Any] | None = None,
+    render_real_jinja: bool = False,
 ) -> dict[str, Any]:
     """Generates a real DAG for a focused action snippet and runs pre_execute."""
     monkeypatch.setenv("GCS_BUCKET", "composer-bkt")
     monkeypatch.setenv("DAGS_FOLDER", str(tmp_path))
     monkeypatch.setattr(
-        file_manager.FileManager, "get_blob_reference", lambda _self, p: p
+        file_manager.FileManager,
+        "get_blob_reference",
+        lambda _self, p: (
+            p
+            if isinstance(p, str) and p.startswith("gs://")
+            else f"gs://composer-bkt/{os.path.basename(p)}"
+        ),
     )
+    var_map = variables or {}
     monkeypatch.setattr(
         adapter_imports.get_variable_class(),
         "get",
-        staticmethod(lambda _k, default=None, **_: default),
+        staticmethod(lambda k, default=None, **_: var_map.get(k, default)),
     )
 
     base_params = textwrap.dedent(
@@ -134,30 +149,32 @@ def _run_pipeline_pre_execute(
 
     dag = globals_dict["test-runtime-binding"]
     tasks = dag.task_dict
-    for task in tasks.values():
-        for field in getattr(task, "template_fields", ()):
-            if hasattr(task, field):
-                setattr(
-                    task,
-                    field,
-                    _render_jinja(getattr(task, field), _DEFAULT_JINJA),
-                )
-    if post_render:
-        post_render(tasks)
-
     xcom_map = xcoms or {}
     ctx = {
         "dag": dag,
         "dag_run": types.SimpleNamespace(
             run_id="run_2026_01",
             logical_date=dt.datetime(2026, 10, 22, 12, 0, tzinfo=dt.UTC),
-            conf={},
+            conf=dict(dag_run_conf or {}),
         ),
         "ti": types.SimpleNamespace(
             xcom_pull=lambda task_ids=None, key=None: xcom_map.get(task_ids)
         ),
         "params": {},
     }
+    for task in tasks.values():
+        if render_real_jinja:
+            task.render_template_fields(ctx)
+        else:
+            for field in getattr(task, "template_fields", ()):
+                if hasattr(task, field):
+                    setattr(
+                        task,
+                        field,
+                        _render_jinja(getattr(task, field), _DEFAULT_JINJA),
+                    )
+    if post_render:
+        post_render(tasks)
     for task_id, task in tasks.items():
         if task_id != "init_orchestration_pipeline_context":
             task.pre_execute(ctx)
@@ -471,9 +488,12 @@ def test_dbt_and_dataform_local_and_service_runtime_binding(
     ]
     assert tasks["dbt_step"].op_kwargs["params"] == {"env": "orders"}
     assert "output_gcs_uri" in tasks["dbt_step"].op_kwargs
-    assert "team=analytics" in tasks["df_local"].arguments[0]
-    assert "dt=2026-10-22" in tasks["df_local"].arguments[0]
-    assert "tbl=orders" in tasks["df_local"].arguments[0]
+    assert "--job-label=team=analytics" in tasks["df_local"].arguments
+    assert "--job-label=tbl=orders" in tasks["df_local"].arguments
+    assert "--var=dt=2026-10-22" in tasks["df_local"].arguments
+    assert "--var=tbl=orders" in tasks["df_local"].arguments
+    assert "team=analytics" not in tasks["df_local"].arguments[0]
+    assert "dt=2026-10-22" not in tasks["df_local"].arguments[0]
     assert (tasks["df_svc"].project_id, tasks["df_svc"].repository_id) == (
         "resolved-proj",
         "repo_20261022",
@@ -1087,15 +1107,6 @@ def test_runtime_kwargs_helpers_edge_cases():
         )
     ) == ["b", "a", "c"]
     assert runtime_kwargs._align_map_order({"a": 1}, None) == {}
-    assert runtime_kwargs._parse_local_dataform_vars("dataform run") == {}
-    cmd_with_dashes = runtime_kwargs.build_local_dataform_cmd(
-        {"lbl": "x --vars=fake=1"},
-        {"flag": "val --with-dash", "dt": "2026-10-22"},
-    )
-    assert runtime_kwargs._parse_local_dataform_vars(cmd_with_dashes) == {
-        "flag": "val --with-dash",
-        "dt": "2026-10-22",
-    }
     unknown_ai = types.SimpleNamespace(ai_action_type="unknown", config=None)
     kwargs_context = runtime_kwargs.RuntimeKwargsContext(
         operator=None,
@@ -1152,8 +1163,7 @@ def test_runtime_kwargs_helpers_edge_cases():
     updated_cfg = sql_validator.interpolate_bq_query_params(mixed_cfg)
     assert updated_cfg is not mixed_cfg
     assert (
-        mixed_cfg["query"]["query"]
-        == "${stmt} TABLE `${keep}` `${bad}` "
+        mixed_cfg["query"]["query"] == "${stmt} TABLE `${keep}` `${bad}` "
         "`tbl_${zero}` `tbl_${flag}` `tbl_${empty}`"
     )
     assert (
@@ -1182,7 +1192,7 @@ def test_dataform_vars_dashes_notebook_bad_json_and_param_preserving(
         """\
         - pipeline:
             name: df_bound
-            labels: {note: "lbl --vars=ignored=1"}
+            labels: {note: "lbl_note"}
             params: {msg: "{{ ds }} --extra", tbl: "${parameters.tbl}"}
             framework:
               dataform:
@@ -1216,10 +1226,11 @@ def test_dataform_vars_dashes_notebook_bad_json_and_param_preserving(
             runtime_resolver.register_operator_kwargs_builder(None)
         ),
     )
-    assert runtime_kwargs._parse_local_dataform_vars(
-        tasks["df_bound"].arguments[0]
+    assert dataform_validator.parse_local_dataform_vars(
+        tasks["df_bound"].arguments
     ) == {"msg": "2026-10-22 --extra", "tbl": "orders"}
-    assert "2026-10-22 --keep" in tasks["df_unbound_params"].arguments[0]
+    assert "--var=msg=2026-10-22 --keep" in tasks["df_unbound_params"].arguments
+    assert "2026-10-22 --keep" not in tasks["df_unbound_params"].arguments[0]
     assert tasks["df_unbound_params"].execution_timeout == dt.timedelta(
         seconds=90
     )
@@ -1483,3 +1494,143 @@ def test_notebook_output_uri_prefix_gce_fallback_jinja_and_validation(
                 """,
                 parameters_yaml=f'bad: {{type: string, default: "{bad_uri}"}}\n',
             )
+
+
+@pytest.mark.parametrize("with_cel", [False, True])
+@pytest.mark.parametrize(
+    ("field", "payload", "err_match"),
+    [
+        ("params", "'; touch /tmp/pwned; '", "param 'k'"),
+        ("params", "$(whoami)", "param 'k'"),
+        ("params", "`id`", "param 'k'"),
+        ("params", "ok | id", "param 'k'"),
+        ("params", "ok & id", "param 'k'"),
+        ("params", "ok,injected=1", "param 'k'"),
+        ("params", "ok\nid", "param 'k'"),
+        ("params", "", "param 'k'"),
+        ("labels", "'; touch /tmp/pwned; '", "label 'k'"),
+        ("labels", "$(whoami)", "label 'k'"),
+        ("labels", "`id`", "label 'k'"),
+        ("labels", "prod;id", "label 'k'"),
+        ("labels", "prod,injected=1", "label 'k'"),
+        ("labels", "prod --vars=hacked=1", "label 'k'"),
+        ("labels", "prod\nid", "label 'k'"),
+        ("labels", "", "label 'k'"),
+    ],
+)
+def test_local_dataform_pre_execute_rejects_malicious_jinja(
+    tmp_path,
+    monkeypatch,
+    with_cel: bool,
+    field: str,
+    payload: str,
+    err_match: str,
+):
+    """Rejects malicious Airflow Jinja values in params and labels during pre_execute."""
+    (tmp_path / "df_dir").mkdir(exist_ok=True)
+    cel = ', dyn: "${parameters.tbl}"' if with_cel else ""
+    with pytest.raises(ValueError, match=f"Invalid local Dataform {err_match}"):
+        _run_pipeline_pre_execute(
+            tmp_path,
+            monkeypatch,
+            f"""\
+            - pipeline:
+                name: run_dataform
+                {field}: {{k: "{{{{ dag_run.conf.v }}}}"{cel}}}
+                framework: {{dataform: {{airflowWorker: {{projectDirectoryPath: df_dir}}}}}}
+            """,
+            dag_run_conf={"v": payload},
+            render_real_jinja=True,
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_gcs",
+    [
+        "gs://bkt/a; id",
+        "gs://bkt/a b",
+        "gs://bkt/*",
+        "gs:///",
+        "/etc",
+        "",
+    ],
+    ids=[
+        "shell_meta",
+        "space",
+        "glob",
+        "empty_bucket_slashes",
+        "non_gcs_path",
+        "empty",
+    ],
+)
+def test_local_dataform_pre_execute_rejects_bad_gcs_path(
+    tmp_path, monkeypatch, bad_gcs
+):
+    """Rejects unsafe rendered GCS_BUCKET_PATH values during pre_execute."""
+    (tmp_path / "df_dir").mkdir(exist_ok=True)
+    with pytest.raises(
+        ValueError, match="Invalid local Dataform GCS_BUCKET_PATH"
+    ):
+        _run_pipeline_pre_execute(
+            tmp_path,
+            monkeypatch,
+            """\
+            - pipeline:
+                name: run_dataform
+                framework: {dataform: {airflowWorker: {projectDirectoryPath: df_dir}}}
+            """,
+            dag_run_conf={"gcs": bad_gcs},
+            variables={"dataform_gcs_path": "{{ dag_run.conf.gcs }}"},
+            render_real_jinja=True,
+        )
+
+
+def test_local_dataform_pre_execute_happy_path_and_prepare_isolation(
+    tmp_path, monkeypatch
+):
+    """Tests happy path and prepare_for_execution() env_vars non-mutation."""
+    (tmp_path / "df_dir").mkdir(exist_ok=True)
+    tasks = _run_pipeline_pre_execute(
+        tmp_path,
+        monkeypatch,
+        """\
+        - pipeline:
+            name: run_dataform
+            labels: {env: "{{ dag_run.conf.env }}", tbl: "${parameters.tbl}"}
+            params: {msg: "{{ dag_run.conf.msg }}", tbl: "${parameters.tbl}"}
+            framework: {dataform: {airflowWorker: {projectDirectoryPath: df_dir}}}
+        """,
+        dag_run_conf={"env": "prod_1", "msg": "2026-10-22 --ok", "sub": "v1/"},
+        variables={
+            "dataform_gcs_path": "gs://composer-bkt/{{ dag_run.conf.sub }}"
+        },
+        render_real_jinja=True,
+    )
+    task = tasks["run_dataform"]
+    assert task.env_vars[0].value == "gs://composer-bkt/v1"
+    assert set(task.arguments[2:]) == {
+        "--job-label=orchestration_pipeline=true",
+        "--job-label=env=prod_1",
+        "--job-label=tbl=orders",
+        "--var=msg=2026-10-22 --ok",
+        "--var=tbl=orders",
+    }
+
+    # prepare_for_execution() shallow-copies the operator; pre_execute() must
+    # not mutate the original task's shared V1EnvVar instances in place.
+    orig_env = task.env_vars
+    orig_env[0].value = "gs://composer-bkt/v1/"
+    cloned = task.prepare_for_execution()
+    assert cloned.env_vars is orig_env
+    cloned.pre_execute(
+        {
+            "dag_run": types.SimpleNamespace(
+                conf={"env": "prod_1", "msg": "2026-10-22 --ok"},
+                run_id="run_2026_02",
+            ),
+            "ti": types.SimpleNamespace(xcom_pull=lambda **_: None),
+        }
+    )
+    assert cloned.env_vars is not orig_env
+    assert cloned.env_vars[0].value == "gs://composer-bkt/v1"
+    assert orig_env[0].value == "gs://composer-bkt/v1/"

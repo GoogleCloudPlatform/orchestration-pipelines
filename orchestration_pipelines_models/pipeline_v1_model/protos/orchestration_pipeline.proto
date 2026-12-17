@@ -599,7 +599,11 @@ message PipelineAction {
     (pipeline_models.validation.is_parameterizable) = true
   ];
   // Note: 'labels' is currently not supported when executing DBT or Dataform using Dataform Service.
-  map<string, string> labels = 7 [(pipeline_models.validation.is_parameterizable) = true];
+  map<string, string> labels = 7 [
+    (pipeline_models.validation.map_key_regex) = "^[a-zA-Z0-9_-]+$",
+    (pipeline_models.validation.map_value_regex) = "^[^';|`&\\r\\n]+$",
+    (pipeline_models.validation.is_parameterizable) = true
+  ];
   RetryPolicy retry_policy = 8;
   map<string, string> dynamic_bindings = 9;
   string run_if = 10 [(pipeline_models.validation.is_parameterizable) = true];

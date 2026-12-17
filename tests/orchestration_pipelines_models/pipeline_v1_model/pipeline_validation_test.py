@@ -2011,5 +2011,72 @@ def test_dbt_lineage_invalid_configs_fail(
         PipelineValidator.validate(base_pipeline)
 
 
+def _make_dataform_pipeline_action(
+    labels: dict[str, str], dynamic_bindings: dict[str, str] | None = None
+):
+    from orchestration_pipelines_models.pipeline_v1_model.protos.orchestration_pipeline_pb2 import (
+        DataformAirflowExecution,
+        DataformFrameworkSpec,
+        PipelineAction,
+        PipelineFramework,
+    )
+
+    return PipelineAction(
+        name="dataform_step",
+        labels=labels,
+        dynamic_bindings=dynamic_bindings or {},
+        framework=PipelineFramework(
+            dataform=DataformFrameworkSpec(
+                airflow_worker=DataformAirflowExecution(
+                    project_directory_path="dataform_local"
+                )
+            )
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("labels", "expected_pattern"),
+    [
+        ({"": "prod"}, r"labels\.<>"),
+        ({"bad key": "prod"}, r"labels\.<bad key>"),
+        ({"env": ""}, r"labels\['env'\]"),
+        ({"env": "prod'; id; '"}, r"labels\['env'\]"),
+        ({"env": "prod|id"}, r"labels\['env'\]"),
+        ({"env": "prod`id`"}, r"labels\['env'\]"),
+        ({"env": "prod&id"}, r"labels\['env'\]"),
+        ({"env": "prod\nid"}, r"labels\['env'\]"),
+    ],
+)
+def test_pipeline_action_labels_rejects_invalid_entries(
+    base_pipeline, labels: dict[str, str], expected_pattern: str
+) -> None:
+    """Tests PipelineAction.labels map_key_regex and map_value_regex."""
+    base_pipeline.actions.append(
+        Action(pipeline=_make_dataform_pipeline_action(labels))
+    )
+    with pytest.raises(ValueError, match=expected_pattern):
+        PipelineValidator.validate(base_pipeline)
+
+
+def test_pipeline_action_labels_allows_valid_jinja_and_validates_bound_path(
+    base_pipeline,
+) -> None:
+    """Tests PipelineAction.labels allows Jinja and validates CEL-bound values."""
+    action = _make_dataform_pipeline_action(
+        {"env": "prod", "team": "{{ var.value.team }}", "dyn": ""},
+        dynamic_bindings={"labels.dyn": "parameters.env"},
+    )
+    base_pipeline.actions.append(Action(pipeline=action))
+    PipelineValidator.validate(base_pipeline)
+
+    action.labels["dyn"] = "prod'; id"
+    with pytest.raises(ValueError, match=r"labels\['dyn'\]"):
+        PipelineValidator.validate_bound_path(action, "labels.dyn")
+
+    action.labels["dyn"] = "staging"
+    PipelineValidator.validate_bound_path(action, "labels.dyn")
+
+
 if __name__ == "__main__":
     unittest.main()

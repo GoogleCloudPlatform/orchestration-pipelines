@@ -506,26 +506,34 @@ def test_create_local_dataform_task_with_labels_and_params():
         KubernetesPodOperator,
     )
 
-    action = MagicMock()
+    from orchestration_pipelines_lib.utils import dataform_validator
+
+    action = MagicMock(
+        name="my_dataform_action",
+        labels={"env": "prod", "team": "data"},
+        params={"run_date": "2024-01-01", "id": "123"},
+        execution_timeout="600s",
+        trigger_rule="all_success",
+    )
     action.name = "my_dataform_action"
-    action.labels = {"env": "prod", "team": "data"}
-    action.params = {"run_date": "2024-01-01", "id": "123"}
-    action.execution_timeout = "600s"
-    action.trigger_rule = "all_success"
-    pipeline = MagicMock()
     dag = DAG(dag_id="test_dataform_dag", start_date=pendulum.today("UTC"))
-    gcs_path = "gs://example-bucket/workspace"
-    task = create_local_dataform_task(action, pipeline, gcs_path, dag)
+    task = create_local_dataform_task(
+        action, MagicMock(), "gs://example-bucket/workspace/", dag
+    )
     assert isinstance(task, KubernetesPodOperator)
     assert task.task_id == "my_dataform_action"
     assert task.labels == {"env": "prod", "team": "data"}
-    expected_cmd = (
-        "gcloud storage cp --recursive $GCS_BUCKET_PATH/* . && "
-        "dataform run --timeout=60s --job-labels=env=prod,team=data "
-        "--vars=run_date=2024-01-01,id=123"
-    )
-    assert task.arguments == [expected_cmd]
     assert task.cmds == ["/bin/sh", "-c"]
+    assert task.arguments == [
+        dataform_validator.LOCAL_DATAFORM_SHELL_SCRIPT,
+        dataform_validator.LOCAL_DATAFORM_SHELL_ARG0,
+        "--job-label=env=prod",
+        "--job-label=team=data",
+        "--var=run_date=2024-01-01",
+        "--var=id=123",
+    ]
+    assert task.env_vars[0].name == "GCS_BUCKET_PATH"
+    assert task.env_vars[0].value == "gs://example-bucket/workspace"
 
 
 def test_create_local_dataform_task_without_labels_and_params():
@@ -536,24 +544,57 @@ def test_create_local_dataform_task_without_labels_and_params():
         KubernetesPodOperator,
     )
 
-    action = MagicMock()
+    from orchestration_pipelines_lib.utils import dataform_validator
+
+    action = MagicMock(
+        labels=None, params=None, execution_timeout=None, trigger_rule="all_success"
+    )
     action.name = "my_dataform_action"
-    action.labels = None
-    action.params = None
-    action.execution_timeout = None
-    action.trigger_rule = "all_success"
-    pipeline = MagicMock()
     dag = DAG(dag_id="test_dataform_dag", start_date=pendulum.today("UTC"))
-    gcs_path = "gs://example-bucket/workspace"
-    task = create_local_dataform_task(action, pipeline, gcs_path, dag)
+    task = create_local_dataform_task(
+        action, MagicMock(), "gs://example-bucket/workspace", dag
+    )
     assert isinstance(task, KubernetesPodOperator)
     assert task.task_id == "my_dataform_action"
     assert task.labels == {}
-    expected_cmd = (
-        "gcloud storage cp --recursive $GCS_BUCKET_PATH/* . && "
-        "dataform run --timeout=60s"
+    assert task.arguments == [
+        dataform_validator.LOCAL_DATAFORM_SHELL_SCRIPT,
+        dataform_validator.LOCAL_DATAFORM_SHELL_ARG0,
+    ]
+
+
+def test_create_local_dataform_task_validates_gcs_path():
+    """Tests parse-time GCS_BUCKET_PATH validation and Jinja deferral."""
+    import pendulum
+    from airflow.models import DAG
+
+    action = MagicMock(
+        type="dataform_pipeline",
+        labels={},
+        params={},
+        execution_timeout=None,
+        trigger_rule="all_success",
     )
-    assert task.arguments == [expected_cmd]
+    action.name = "my_dataform_action"
+    dag = DAG(dag_id="test_dataform_dag", start_date=pendulum.today("UTC"))
+
+    for bad_path in (
+        "",
+        None,
+        "/local/path",
+        "gs://UPPER/p",
+        "gs://bkt/a; id",
+        "gs://bkt/a/*",
+        "gs://bkt/a/../b",
+    ):
+        with pytest.raises(RuntimeError, match="Invalid local Dataform GCS_BUCKET_PATH"):
+            create_local_dataform_task(action, MagicMock(), bad_path, dag)
+
+    jinja_path = "gs://example-bucket/{{ dag_run.conf.workspace }}"
+    task = create_local_dataform_task(action, MagicMock(), jinja_path, dag)
+    assert task.env_vars[0].value == jinja_path
+    with pytest.raises(ValueError, match="Invalid local Dataform GCS_BUCKET_PATH"):
+        task.pre_execute({})
 
 
 def test_create_ai_task_vertex_upload_model():

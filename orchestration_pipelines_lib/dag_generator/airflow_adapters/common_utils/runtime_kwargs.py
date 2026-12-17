@@ -23,7 +23,6 @@ import importlib.resources
 import json
 import os
 import re
-import shlex
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -47,6 +46,10 @@ from orchestration_pipelines_lib.internal_models.actions import (
     PythonVirtualenvActionModel,
 )
 from orchestration_pipelines_lib.scripts import dbt_wrapper
+from orchestration_pipelines_lib.utils.dataform_validator import (
+    build_local_dataform_arguments,
+    parse_local_dataform_vars,
+)
 from orchestration_pipelines_lib.utils.dict_utils import iso_to_timestamp_dict
 from orchestration_pipelines_lib.utils.duration_utils import (
     duration_to_timedelta,
@@ -105,40 +108,6 @@ def _align_map_order(
         if key not in ordered:
             ordered[key] = val
     return ordered
-
-
-def build_local_dataform_cmd(
-    labels: Mapping[str, Any] | None, params: Mapping[str, Any] | None
-) -> str:
-    """Builds the shell command executed by local Dataform Kubernetes pods."""
-    command = (
-        "gcloud storage cp --recursive $GCS_BUCKET_PATH/* . && "
-        "dataform run --timeout=60s"
-    )
-    if labels:
-        labels_str = ",".join(
-            shlex.quote(f"{key}={val}") for key, val in labels.items()
-        )
-        command += f" --job-labels={labels_str}"
-    if params:
-        params_str = ",".join(
-            shlex.quote(f"{key}={val}") for key, val in params.items()
-        )
-        command += f" --vars={params_str}"
-    return command
-
-
-def _parse_local_dataform_vars(command: str) -> dict[str, str]:
-    """Extracts `--vars=k=v,...` tokens from a shell-quoted Dataform command."""
-    for token in shlex.split(command):
-        if token.startswith("--vars="):
-            parsed_vars: dict[str, str] = {}
-            for entry in token.removeprefix("--vars=").split(","):
-                if "=" in entry:
-                    key, _, value = entry.partition("=")
-                    parsed_vars[key] = value
-            return parsed_vars
-    return {}
 
 
 def _parse_pyspark_args(args: Sequence[Any]) -> dict[str, str]:
@@ -852,11 +821,7 @@ def dataform_kwargs(
             else rendered_labels
         )
         current_arguments = getattr(context.operator, "arguments", None) or ()
-        rendered_vars = (
-            _parse_local_dataform_vars(current_arguments[0])
-            if current_arguments and isinstance(current_arguments[0], str)
-            else {}
-        )
+        rendered_vars = parse_local_dataform_vars(current_arguments)
         effective_params = (
             merge_rendered(
                 rendered_vars,
@@ -870,9 +835,9 @@ def dataform_kwargs(
         effective_labels = dict(action.labels or {})
         effective_params = dict(action.params or {})
     return {
-        "arguments": [
-            build_local_dataform_cmd(effective_labels, effective_params)
-        ],
+        "arguments": build_local_dataform_arguments(
+            effective_labels, effective_params
+        ),
         "labels": dict(effective_labels),
     }
 
