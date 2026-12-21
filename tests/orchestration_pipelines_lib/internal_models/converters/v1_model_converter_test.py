@@ -82,7 +82,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         self.labels = {"op:orchestration_pipeline": "true"}
 
-    @patch("orchestration_pipelines_lib.internal_models.converters.v1_model_converter.v1_pipeline_protos.TriggerRule")
+    @patch(
+        "orchestration_pipelines_lib.internal_models.converters.v1_model_converter.v1_pipeline_protos.TriggerRule"
+    )
     def test_convert_trigger_rule_unmapped_raises_value_error(
         self, mock_trigger_rule
     ):
@@ -102,9 +104,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
             "all_success",
         )
         self.assertEqual(
-            self.converter._convert_trigger_rule(
-                v1_protos.TriggerRule.always
-            ),
+            self.converter._convert_trigger_rule(v1_protos.TriggerRule.always),
             "always",
         )
 
@@ -131,74 +131,90 @@ class TestConverterV1ToInternal(unittest.TestCase):
                 execution_config=v1_protos.ExecutionConfig(retries=3),
             ),
             triggers=[
-                v1_protos.Trigger(schedule=v1_protos.ScheduleTrigger(
-                    interval="0 0 * * *",
-                    start_time="2023-01-01T00:00:00",
-                    end_time="2024-01-01T00:00:00",
-                    catchup=False,
-                    timezone="UTC",
-                ))
+                v1_protos.Trigger(
+                    schedule=v1_protos.ScheduleTrigger(
+                        interval="0 0 * * *",
+                        start_time="2023-01-01T00:00:00",
+                        end_time="2024-01-01T00:00:00",
+                        catchup=False,
+                        timezone="UTC",
+                    )
+                )
             ],
             actions=[
-                v1_protos.Action(python=v1_protos.PythonAction(
-                    name="python-task",
-                    main_file_path="path/to/script.py",
-                    python_callable="my_func",
-                ))
+                v1_protos.Action(
+                    python=v1_protos.PythonAction(
+                        name="python-task",
+                        main_file_path="path/to/script.py",
+                        python_callable="my_func",
+                    )
+                )
             ],
             notifications=v1_protos.Notification(
                 on_pipeline_failure=v1_protos.OnPipelineFailure(
-                    email=["test@example.com"]),
+                    email=["test@example.com"]
+                ),
                 on_pipeline_success=v1_protos.OnPipelineSuccess(
-                    email=["test@example.com"])),
+                    email=["test@example.com"]
+                ),
+            ),
         )
 
         internal_model = self.converter.convert_to_internal_model(v1_pipeline)
 
         self.assertIsInstance(internal_model, internal_pipeline.PipelineModel)
         self.assertEqual(internal_model.metadata.pipelineId, "test-pipeline")
-        self.assertEqual(internal_model.defaults.cloudDefault.project,
-                         "example-project")
+        self.assertEqual(
+            internal_model.defaults.cloudDefault.project, "example-project"
+        )
         self.assertEqual(internal_model.runner, "airflow")
         self.assertEqual(len(internal_model.triggers), 1)
         self.assertEqual(len(internal_model.actions), 1)
         self.assertIsNotNone(internal_model.notifications.onPipelineFailure)
         self.assertIsNotNone(internal_model.notifications.onPipelineSuccess)
-        self.assertEqual(internal_model.actions[0].filename,
-                         "resolved/path/to/script.py")
+        self.assertEqual(
+            internal_model.actions[0].filename, "resolved/path/to/script.py"
+        )
 
     def test_convert_notifications_on_pipeline_failure(self):
         """Tests conversion of notification settings for failed dag."""
         v1_notification = v1_protos.Notification(
             on_pipeline_failure=v1_protos.OnPipelineFailure(
-                email=["test@example.com"])
+                email=["test@example.com"]
+            )
         )
 
         internal_notification = self.converter.convert_notifications(
-            v1_notification)
+            v1_notification
+        )
 
-        self.assertEqual(internal_notification.onPipelineFailure.email,
-                        ["test@example.com"])
+        self.assertEqual(
+            internal_notification.onPipelineFailure.email, ["test@example.com"]
+        )
 
     def test_convert_notifications_on_pipeline_success(self):
         """Tests conversion of notification settings for success dag."""
         v1_notification = v1_protos.Notification(
             on_pipeline_success=v1_protos.OnPipelineSuccess(
-                email=["test@example.com"])
+                email=["test@example.com"]
+            )
         )
 
         internal_notification = self.converter.convert_notifications(
-            v1_notification)
+            v1_notification
+        )
 
-        self.assertEqual(internal_notification.onPipelineSuccess.email,
-                        ["test@example.com"])
+        self.assertEqual(
+            internal_notification.onPipelineSuccess.email, ["test@example.com"]
+        )
 
     def test_convert_notifications_on_empty_input(self):
         """Tests conversion of notification on empty input."""
         v1_notification_empty = v1_protos.Notification()
 
-        internal_notification_empty = (
-            self.converter.convert_notifications(v1_notification_empty))
+        internal_notification_empty = self.converter.convert_notifications(
+            v1_notification_empty
+        )
 
         self.assertIsNone(internal_notification_empty.onPipelineSuccess)
         self.assertIsNone(internal_notification_empty.onPipelineFailure)
@@ -206,16 +222,19 @@ class TestConverterV1ToInternal(unittest.TestCase):
 
     def test_convert_trigger(self):
         """Tests conversion of trigger settings."""
-        v1_trigger = v1_protos.Trigger(schedule=v1_protos.ScheduleTrigger(
-            interval="* * * * *",
-            start_time="2023-01-01T00:00:00",
-            end_time="2024-01-01T00:00:00",
-            catchup=True,
-            timezone="America/New_York",
-        ))
+        v1_trigger = v1_protos.Trigger(
+            schedule=v1_protos.ScheduleTrigger(
+                interval="* * * * *",
+                start_time="2023-01-01T00:00:00",
+                end_time="2024-01-01T00:00:00",
+                catchup=True,
+                timezone="America/New_York",
+            )
+        )
         internal_trigger = self.converter.convert_trigger(v1_trigger)
-        self.assertIsInstance(internal_trigger,
-                              internal_triggers.ScheduleTriggerModel)
+        self.assertIsInstance(
+            internal_trigger, internal_triggers.ScheduleTriggerModel
+        )
         self.assertEqual(internal_trigger.scheduleInterval, "* * * * *")
         self.assertEqual(internal_trigger.timezone, "America/New_York")
 
@@ -230,50 +249,57 @@ class TestConverterV1ToInternal(unittest.TestCase):
         v1_action = v1_protos.Action()  # Empty action
         defaults = v1_protos.Defaults()
         with self.assertRaisesRegex(TypeError, "Unknown action type"):
-            self.converter.convert_action(v1_action,
-                                          defaults,
-                                          shared_labels=self.labels)
+            self.converter.convert_action(
+                v1_action, defaults, shared_labels=self.labels
+            )
 
     def test_convert_action_labels_merging(self):
         """Tests that action labels are properly merged without leaking."""
-        action1 = v1_protos.Action(sql=v1_protos.SqlAction(
-            name="sql1",
-            query=v1_protos.Query(inline="SELECT 1"),
-            labels={"action_specific_label": "value1"},
-            engine=v1_protos.SqlEngine(
-                bigquery=v1_protos.BigQueryEngine(location="US")
+        action1 = v1_protos.Action(
+            sql=v1_protos.SqlAction(
+                name="sql1",
+                query=v1_protos.Query(inline="SELECT 1"),
+                labels={"action_specific_label": "value1"},
+                engine=v1_protos.SqlEngine(
+                    bigquery=v1_protos.BigQueryEngine(location="US")
+                ),
             )
-        ))
-        action2 = v1_protos.Action(sql=v1_protos.SqlAction(
-            name="sql2",
-            query=v1_protos.Query(inline="SELECT 2"),
-            engine=v1_protos.SqlEngine(
-                bigquery=v1_protos.BigQueryEngine(location="US")
+        )
+        action2 = v1_protos.Action(
+            sql=v1_protos.SqlAction(
+                name="sql2",
+                query=v1_protos.Query(inline="SELECT 2"),
+                engine=v1_protos.SqlEngine(
+                    bigquery=v1_protos.BigQueryEngine(location="US")
+                ),
             )
-        ))
+        )
 
         base_labels = {"pipeline_label": "pipeline_value"}
 
-        internal_action1 = self.converter.convert_action(action1, self.defaults, base_labels)
-        internal_action2 = self.converter.convert_action(action2, self.defaults, base_labels)
+        internal_action1 = self.converter.convert_action(
+            action1, self.defaults, base_labels
+        )
+        internal_action2 = self.converter.convert_action(
+            action2, self.defaults, base_labels
+        )
 
         # First action should have both base labels and its own specific labels
         self.assertEqual(
             internal_action1.labels,
-            {"pipeline_label": "pipeline_value", "action_specific_label": "value1"}
+            {
+                "pipeline_label": "pipeline_value",
+                "action_specific_label": "value1",
+            },
         )
 
         # Second action shouldn't receive the first action's specific labels (no state leak)
         self.assertEqual(
-            internal_action2.labels,
-            {"pipeline_label": "pipeline_value"}
+            internal_action2.labels, {"pipeline_label": "pipeline_value"}
         )
 
         # The base labels dict should remain unmutated
-        self.assertEqual(
-            base_labels,
-            {"pipeline_label": "pipeline_value"}
-        )
+        self.assertEqual(base_labels, {"pipeline_label": "pipeline_value"})
 
     def test_convert_orchestration_pipeline_action(self):
         """Tests conversion of an orchestration pipeline action."""
@@ -305,14 +331,18 @@ class TestConverterV1ToInternal(unittest.TestCase):
 
     def test_convert_python_action_script(self):
         """Tests conversion of a simple Python script action."""
-        v1_action_script = v1_protos.PythonAction(name="py-script",
-                                                  main_file_path="s.py",
-                                                  python_callable="f",
-                                                  depends_on=["dep1"])
+        v1_action_script = v1_protos.PythonAction(
+            name="py-script",
+            main_file_path="s.py",
+            python_callable="f",
+            depends_on=["dep1"],
+        )
         internal_script = self.converter._convert_python_action(
-            v1_action_script)
-        self.assertIsInstance(internal_script,
-                              internal_actions.PythonScriptActionModel)
+            v1_action_script
+        )
+        self.assertIsInstance(
+            internal_script, internal_actions.PythonScriptActionModel
+        )
         self.assertEqual(internal_script.name, "py-script")
         self.assertEqual(internal_script.filename, "resolved/s.py")
         self.assertEqual(internal_script.depends_on, ["dep1"])
@@ -320,12 +350,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
     def test_convert_python_action_virtualenv_inline_reqs(self):
         """Tests conversion of a Python venv action with inline requirements."""
         op_kwargs_struct = struct_pb2.Struct()
-        op_kwargs_struct.update({
-            "someKey": "value",
-            "nestedDict": {
-                "anotherKey": 1
-            }
-        })
+        op_kwargs_struct.update(
+            {"someKey": "value", "nestedDict": {"anotherKey": 1}}
+        )
         v1_action_venv_reqs = v1_protos.PythonAction(
             name="py-venv",
             main_file_path="v.py",
@@ -334,23 +361,28 @@ class TestConverterV1ToInternal(unittest.TestCase):
             environment=v1_protos.PythonEnvironment(
                 requirements=v1_protos.PythonEnvironment.Requirements(
                     inline=v1_protos.PythonEnvironment.InlineRequirements(
-                        list=["lib==1.0"])),
+                        list=["lib==1.0"]
+                    )
+                ),
                 system_site_packages=True,
             ),
         )
         internal_venv = self.converter._convert_python_action(
-            v1_action_venv_reqs)
-        self.assertIsInstance(internal_venv,
-                              internal_actions.PythonVirtualenvActionModel)
+            v1_action_venv_reqs
+        )
+        self.assertIsInstance(
+            internal_venv, internal_actions.PythonVirtualenvActionModel
+        )
         self.assertEqual(internal_venv.filename, "resolved/v.py")
         self.assertEqual(internal_venv.config.requirements, ["lib==1.0"])
         self.assertTrue(internal_venv.config.system_site_packages)
-        self.assertEqual(internal_venv.config.op_kwargs, {
-            "someKey": "value",
-            "nestedDict": {
-                "anotherKey": 1
+        self.assertEqual(
+            internal_venv.config.op_kwargs,
+            {
+                "someKey": "value",
+                "nestedDict": {"anotherKey": 1},
             },
-        })
+        )
 
     def test_convert_python_action_virtualenv_path_reqs(self):
         """Tests conversion of a Python venv action with a requirements path."""
@@ -360,15 +392,20 @@ class TestConverterV1ToInternal(unittest.TestCase):
             python_callable="f",
             environment=v1_protos.PythonEnvironment(
                 requirements=v1_protos.PythonEnvironment.Requirements(
-                    path="path/to/reqs.txt")),
+                    path="path/to/reqs.txt"
+                )
+            ),
         )
         internal_venv_path = self.converter._convert_python_action(
-            v1_action_venv_path)
-        self.assertIsInstance(internal_venv_path,
-                              internal_actions.PythonVirtualenvActionModel)
+            v1_action_venv_path
+        )
+        self.assertIsInstance(
+            internal_venv_path, internal_actions.PythonVirtualenvActionModel
+        )
         self.assertEqual(internal_venv_path.filename, "resolved/v.py")
-        self.assertEqual(internal_venv_path.config.requirements_path,
-                         "path/to/reqs.txt")
+        self.assertEqual(
+            internal_venv_path.config.requirements_path, "path/to/reqs.txt"
+        )
 
     def test_convert_dataproc_gce_existing_cluster_action(self):
         """Tests converting a Dataproc GCE existing cluster action."""
@@ -386,24 +423,34 @@ class TestConverterV1ToInternal(unittest.TestCase):
                             project_id="action-project",
                             properties={"propA": "valA"},
                             impersonation_chain=["sa@impersonate.com"],
-                        )))))
+                        )
+                    )
+                )
+            ),
+        )
         internal_gce_existing = self.converter._convert_dataproc_action(
-            pyspark_gce_existing, "pyspark", self.defaults, self.labels)
+            pyspark_gce_existing, "pyspark", self.defaults, self.labels
+        )
         self.assertEqual(
             internal_gce_existing.filename, "gs://bucket/resolved/main.py"
         )
-        self.assertEqual(internal_gce_existing.engine.engine_type,
-                         "dataproc-gce")
+        self.assertEqual(
+            internal_gce_existing.engine.engine_type, "dataproc-gce"
+        )
         self.assertEqual(internal_gce_existing.engine.cluster_mode, "existing")
-        self.assertEqual(internal_gce_existing.config.cluster_name,
-                         "my-cluster")
+        self.assertEqual(
+            internal_gce_existing.config.cluster_name, "my-cluster"
+        )
         self.assertEqual(internal_gce_existing.region, "us-west1")
-        self.assertEqual(internal_gce_existing.config.project_id,
-                         "action-project")
-        self.assertEqual(internal_gce_existing.config.properties,
-                         {"propA": "valA"})
-        self.assertEqual(internal_gce_existing.impersonation_chain,
-                         ["sa@impersonate.com"])
+        self.assertEqual(
+            internal_gce_existing.config.project_id, "action-project"
+        )
+        self.assertEqual(
+            internal_gce_existing.config.properties, {"propA": "valA"}
+        )
+        self.assertEqual(
+            internal_gce_existing.impersonation_chain, ["sa@impersonate.com"]
+        )
         self.assertEqual(internal_gce_existing.execution_timeout, "3600s")
         self.assertEqual(internal_gce_existing.params, {"param1": "value1"})
         self.assertEqual(internal_gce_existing.labels, self.labels)
@@ -419,18 +466,29 @@ class TestConverterV1ToInternal(unittest.TestCase):
                         v1_protos.DataprocExistingClusterConfiguration(
                             cluster_name="my-cluster",
                             # No location or project_id, should use defaults
-                        )))))
-        internal_gce_existing_defaults = self.converter._convert_dataproc_action(
-            pyspark_gce_existing_defaults, "pyspark", self.defaults,
-            self.labels)
+                        )
+                    )
+                )
+            ),
+        )
+        internal_gce_existing_defaults = (
+            self.converter._convert_dataproc_action(
+                pyspark_gce_existing_defaults,
+                "pyspark",
+                self.defaults,
+                self.labels,
+            )
+        )
         self.assertEqual(
             internal_gce_existing_defaults.filename,
             "gs://bucket/resolved/main.py",
         )
-        self.assertEqual(internal_gce_existing_defaults.region,
-                         "default-location")
-        self.assertEqual(internal_gce_existing_defaults.config.project_id,
-                         "default-project")
+        self.assertEqual(
+            internal_gce_existing_defaults.region, "default-location"
+        )
+        self.assertEqual(
+            internal_gce_existing_defaults.config.project_id, "default-project"
+        )
         self.assertEqual(internal_gce_existing_defaults.labels, self.labels)
 
     def test_convert_dataproc_gce_ephemeral_inline_config_action(self):
@@ -441,19 +499,29 @@ class TestConverterV1ToInternal(unittest.TestCase):
             name="dp-gce-ephemeral",
             main_file_path="main.ipynb",
             params={"nb_param": "nb_val"},
-            engine=v1_protos.
-            NotebookEngine(dataproc_on_gce=v1_protos.DataprocOnGceEngine(
-                ephemeral_cluster=(v1_protos.DataprocEphemeralConfiguration(
-                    cluster_name="temp-cluster",
-                    location="us-west1",
-                    project_id="proj",
-                    properties={"propB": "valB"},
-                    resource_profile=(v1_protos.DataprocClusterResourceProfile(
-                        inline=v1_protos.DataprocClusterResourceProfile.
-                        InlineConfig(
-                            cluster_config=cluster_config_struct))))))))
+            engine=v1_protos.NotebookEngine(
+                dataproc_on_gce=v1_protos.DataprocOnGceEngine(
+                    ephemeral_cluster=(
+                        v1_protos.DataprocEphemeralConfiguration(
+                            cluster_name="temp-cluster",
+                            location="us-west1",
+                            project_id="proj",
+                            properties={"propB": "valB"},
+                            resource_profile=(
+                                v1_protos.DataprocClusterResourceProfile(
+                                    inline=v1_protos.DataprocClusterResourceProfile.InlineConfig(
+                                        cluster_config=cluster_config_struct
+                                    )
+                                )
+                            ),
+                        )
+                    )
+                )
+            ),
+        )
         internal_gce_eph = self.converter._convert_dataproc_action(
-            notebook_gce_ephemeral, "notebook", self.defaults, self.labels)
+            notebook_gce_ephemeral, "notebook", self.defaults, self.labels
+        )
         self.assertEqual(
             internal_gce_eph.filename, "gs://bucket/resolved/main.ipynb"
         )
@@ -463,14 +531,18 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertEqual(internal_gce_eph.region, "us-west1")
         self.assertEqual(internal_gce_eph.config.project_id, "proj")
         self.assertEqual(internal_gce_eph.config.properties, {"propB": "valB"})
-        self.assertEqual(internal_gce_eph.config.cluster_config,
-                         {"config_bucket": "some-bucket"})
+        self.assertEqual(
+            internal_gce_eph.config.cluster_config,
+            {"config_bucket": "some-bucket"},
+        )
         self.assertEqual(internal_gce_eph.params, {"nb_param": "nb_val"})
         self.assertEqual(internal_gce_eph.labels, self.labels)
 
     def test_convert_dataproc_gce_ephemeral_path_config_action(self):
         """Tests converting a Dataproc GCE ephemeral cluster with path config."""
-        self.file_manager.read.return_value = "definition:\n  config:\n    clusterTier: CLUSTER_TIER_STANDARD"
+        self.file_manager.read.return_value = (
+            "definition:\n  config:\n    clusterTier: CLUSTER_TIER_STANDARD"
+        )
         notebook_gce_ephemeral_path = v1_protos.NotebookAction(
             name="dp-gce-ephemeral-path",
             main_file_path="main.ipynb",
@@ -483,117 +555,134 @@ class TestConverterV1ToInternal(unittest.TestCase):
                             project_id="proj",
                             resource_profile=(
                                 v1_protos.DataprocClusterResourceProfile(
-                                    path="gs://bucket/cluster.json")))))))
+                                    path="gs://bucket/cluster.json"
+                                )
+                            ),
+                        )
+                    )
+                )
+            ),
+        )
         internal_gce_eph_path = self.converter._convert_dataproc_action(
-            notebook_gce_ephemeral_path, "notebook", self.defaults,
-            self.labels)
+            notebook_gce_ephemeral_path, "notebook", self.defaults, self.labels
+        )
         self.assertEqual(
             internal_gce_eph_path.filename, "gs://bucket/resolved/main.ipynb"
         )
-        self.assertEqual(internal_gce_eph_path.config.cluster_config,
-                         {"cluster_tier": "CLUSTER_TIER_STANDARD"})
+        self.assertEqual(
+            internal_gce_eph_path.config.cluster_config,
+            {"cluster_tier": "CLUSTER_TIER_STANDARD"},
+        )
         self.assertEqual(internal_gce_eph_path.labels, self.labels)
         self.assertIsNone(
-            getattr(internal_gce_eph_path.config, "cluster_config_path", None))
+            getattr(internal_gce_eph_path.config, "cluster_config_path", None)
+        )
 
     def test_convert_dataproc_gce_ephemeral_inline_config_with_overrides(self):
         """Tests GCE ephemeral cluster with inline config and overrides."""
         base_config_struct = struct_pb2.Struct()
-        base_config_struct.update({
-            "gceClusterConfig": {
-                "metadata": {
-                    "test": "true",
-                    "override": "true"
+        base_config_struct.update(
+            {
+                "gceClusterConfig": {
+                    "metadata": {"test": "true", "override": "true"}
                 }
             }
-        })
+        )
         override_config_struct = struct_pb2.Struct()
-        override_config_struct.update({
-            "gceClusterConfig": {
-                "metadata": {
-                    "override": "false",
-                    "overridden": "true"
-                },
+        override_config_struct.update(
+            {
+                "gceClusterConfig": {
+                    "metadata": {"override": "false", "overridden": "true"},
+                }
             }
-        })
+        )
 
         action = v1_protos.NotebookAction(
             name="dp-gce-eph-inline-override",
             main_file_path="main.ipynb",
-            engine=v1_protos.
-            NotebookEngine(dataproc_on_gce=v1_protos.DataprocOnGceEngine(
-                ephemeral_cluster=v1_protos.DataprocEphemeralConfiguration(
-                    resource_profile=v1_protos.DataprocClusterResourceProfile(
-                        inline=v1_protos.DataprocClusterResourceProfile.
-                        InlineConfig(config=base_config_struct),
-                        overrides=v1_protos.DataprocClusterResourceProfile.
-                        InlineConfig(config=override_config_struct))))))
+            engine=v1_protos.NotebookEngine(
+                dataproc_on_gce=v1_protos.DataprocOnGceEngine(
+                    ephemeral_cluster=v1_protos.DataprocEphemeralConfiguration(
+                        resource_profile=v1_protos.DataprocClusterResourceProfile(
+                            inline=v1_protos.DataprocClusterResourceProfile.InlineConfig(
+                                config=base_config_struct
+                            ),
+                            overrides=v1_protos.DataprocClusterResourceProfile.InlineConfig(
+                                config=override_config_struct
+                            ),
+                        )
+                    )
+                )
+            ),
+        )
 
         internal_action = self.converter._convert_dataproc_action(
-            action, "notebook", self.defaults, self.labels)
+            action, "notebook", self.defaults, self.labels
+        )
 
         expected_config = {
             "gce_cluster_config": {
                 "metadata": {
                     "test": "true",
                     "override": "false",
-                    "overridden": "true"
+                    "overridden": "true",
                 },
             }
         }
-        self.assertEqual(internal_action.config.cluster_config,
-                         expected_config)
+        self.assertEqual(internal_action.config.cluster_config, expected_config)
         self.assertEqual(internal_action.labels, self.labels)
 
     def test_convert_dataproc_gce_ephemeral_path_config_with_overrides(self):
         """Tests GCE ephemeral cluster with path config and overrides."""
         self.file_manager.read.return_value = "definition:\n  config:\n    gceClusterConfig:\n      metadata:\n        test: 'true'\n        override: 'true'"
         override_config_struct = struct_pb2.Struct()
-        override_config_struct.update({
-            "gceClusterConfig": {
-                "metadata": {
-                    "override": "false",
-                    "overridden": "true"
+        override_config_struct.update(
+            {
+                "gceClusterConfig": {
+                    "metadata": {"override": "false", "overridden": "true"}
                 }
             }
-        })
+        )
 
         action = v1_protos.NotebookAction(
             name="dp-gce-eph-path-override",
             main_file_path="main.ipynb",
-            engine=v1_protos.
-            NotebookEngine(dataproc_on_gce=v1_protos.DataprocOnGceEngine(
-                ephemeral_cluster=v1_protos.DataprocEphemeralConfiguration(
-                    resource_profile=v1_protos.DataprocClusterResourceProfile(
-                        path="gs://bucket/cluster.yaml",
-                        overrides=v1_protos.DataprocClusterResourceProfile.
-                        InlineConfig(config=override_config_struct))))))
+            engine=v1_protos.NotebookEngine(
+                dataproc_on_gce=v1_protos.DataprocOnGceEngine(
+                    ephemeral_cluster=v1_protos.DataprocEphemeralConfiguration(
+                        resource_profile=v1_protos.DataprocClusterResourceProfile(
+                            path="gs://bucket/cluster.yaml",
+                            overrides=v1_protos.DataprocClusterResourceProfile.InlineConfig(
+                                config=override_config_struct
+                            ),
+                        )
+                    )
+                )
+            ),
+        )
 
         internal_action = self.converter._convert_dataproc_action(
-            action, "notebook", self.defaults, self.labels)
+            action, "notebook", self.defaults, self.labels
+        )
 
         expected_config = {
             "gce_cluster_config": {
                 "metadata": {
                     "test": "true",
                     "override": "false",
-                    "overridden": "true"
+                    "overridden": "true",
                 },
             }
         }
-        self.assertEqual(internal_action.config.cluster_config,
-                         expected_config)
+        self.assertEqual(internal_action.config.cluster_config, expected_config)
         self.assertEqual(internal_action.labels, self.labels)
 
     def test_convert_dataproc_serverless_inline_config_action(self):
         """Tests converting a Dataproc Serverless action with inline config."""
         runtime_config = struct_pb2.Struct()
-        runtime_config.update({
-            "version": "2.1",
-            "properties": {
-                "spark.executor.instances": "2"
-            }
-        })
+        runtime_config.update(
+            {"version": "2.1", "properties": {"spark.executor.instances": "2"}}
+        )
         env_config = struct_pb2.Struct()
         env_config.update({"executionConfig": {"subnetworkUri": "some-uri"}})
         pyspark_serverless_inline = v1_protos.PysparkAction(
@@ -603,33 +692,35 @@ class TestConverterV1ToInternal(unittest.TestCase):
                 dataproc_serverless=v1_protos.DataprocServerlessBatchEngine(
                     location="us-west1",
                     resource_profile=v1_protos.DataprocBatchResourceProfile(
-                        inline=(v1_protos.DataprocBatchResourceProfile.
-                                InlineConfig(
-                                    runtime_config=runtime_config,
-                                    environment_config=env_config,
-                                ))))))
+                        inline=(
+                            v1_protos.DataprocBatchResourceProfile.InlineConfig(
+                                runtime_config=runtime_config,
+                                environment_config=env_config,
+                            )
+                        )
+                    ),
+                )
+            ),
+        )
         internal_serverless_inline = self.converter._convert_dataproc_action(
-            pyspark_serverless_inline, "pyspark", self.defaults, self.labels)
+            pyspark_serverless_inline, "pyspark", self.defaults, self.labels
+        )
         self.assertEqual(
             internal_serverless_inline.filename,
             "gs://bucket/resolved/main.py",
         )
-        self.assertEqual(internal_serverless_inline.engine.engine_type,
-                         "dataproc-serverless")
+        self.assertEqual(
+            internal_serverless_inline.engine.engine_type, "dataproc-serverless"
+        )
         self.assertEqual(internal_serverless_inline.region, "us-west1")
         self.assertEqual(
-            internal_serverless_inline.config.resource_profile.runtime_config, {
-                "version": "2.1",
-                "properties": {
-                    "spark.executor.instances": "2"
-                }
-            })
+            internal_serverless_inline.config.resource_profile.runtime_config,
+            {"version": "2.1", "properties": {"spark.executor.instances": "2"}},
+        )
         self.assertEqual(
-            internal_serverless_inline.config.resource_profile.
-            environment_config,
-            {"execution_config": {
-                "subnetwork_uri": "some-uri"
-            }})
+            internal_serverless_inline.config.resource_profile.environment_config,
+            {"execution_config": {"subnetwork_uri": "some-uri"}},
+        )
         self.assertEqual(internal_serverless_inline.labels, self.labels)
 
     def test_convert_dataproc_serverless_with_defaults_action(self):
@@ -643,15 +734,21 @@ class TestConverterV1ToInternal(unittest.TestCase):
                 dataproc_serverless=v1_protos.DataprocServerlessBatchEngine(
                     # No location, should use default
                     resource_profile=v1_protos.DataprocBatchResourceProfile(
-                        path="gs://bucket/config.json"))))
+                        path="gs://bucket/config.json"
+                    )
+                )
+            ),
+        )
         internal_serverless_defaults = self.converter._convert_dataproc_action(
-            pyspark_serverless_defaults, "pyspark", self.defaults, self.labels)
+            pyspark_serverless_defaults, "pyspark", self.defaults, self.labels
+        )
         self.assertEqual(
             internal_serverless_defaults.filename,
             "gs://bucket/resolved/main.py",
         )
-        self.assertEqual(internal_serverless_defaults.region,
-                         "default-location")
+        self.assertEqual(
+            internal_serverless_defaults.region, "default-location"
+        )
         self.assertEqual(internal_serverless_defaults.labels, self.labels)
 
     def test_convert_dataproc_serverless_path_config_action(self):
@@ -664,7 +761,8 @@ class TestConverterV1ToInternal(unittest.TestCase):
             "      spark.some.prop: 'value'\n"
             "  environmentConfig:\n"
             "    executionConfig:\n"
-            "      subnetworkUri: 'some-uri'")
+            "      subnetworkUri: 'some-uri'"
+        )
         pyspark_serverless_path = v1_protos.PysparkAction(
             name="dp-serverless-path",
             main_file_path="main.py",
@@ -672,56 +770,53 @@ class TestConverterV1ToInternal(unittest.TestCase):
                 dataproc_serverless=v1_protos.DataprocServerlessBatchEngine(
                     location="us-west1",
                     resource_profile=v1_protos.DataprocBatchResourceProfile(
-                        path="gs://bucket/config.json"))))
+                        path="gs://bucket/config.json"
+                    ),
+                )
+            ),
+        )
         internal_serverless_path = self.converter._convert_dataproc_action(
-            pyspark_serverless_path, "pyspark", self.defaults, self.labels)
+            pyspark_serverless_path, "pyspark", self.defaults, self.labels
+        )
         self.assertEqual(
             internal_serverless_path.filename, "gs://bucket/resolved/main.py"
         )
         self.assertEqual(
-            internal_serverless_path.config.resource_profile.runtime_config, {
-                "version": "2.2",
-                "properties": {
-                    "spark.some.prop": "value"
-                }
-            })
+            internal_serverless_path.config.resource_profile.runtime_config,
+            {"version": "2.2", "properties": {"spark.some.prop": "value"}},
+        )
         self.assertEqual(
             internal_serverless_path.config.resource_profile.environment_config,
-            {"execution_config": {
-                "subnetwork_uri": "some-uri"
-            }})
+            {"execution_config": {"subnetwork_uri": "some-uri"}},
+        )
         self.assertEqual(internal_serverless_path.labels, self.labels)
 
     def test_convert_dataproc_serverless_inline_config_with_overrides(self):
         """Tests a Dataproc Serverless action with inline config and overrides."""
         base_runtime_config = struct_pb2.Struct()
-        base_runtime_config.update({
-            "version": "2.1",
-            "properties": {
-                "test": "true",
-                "override": "true"
+        base_runtime_config.update(
+            {
+                "version": "2.1",
+                "properties": {"test": "true", "override": "true"},
             }
-        })
+        )
         base_env_config = struct_pb2.Struct()
         base_env_config.update(
-            {"executionConfig": {
-                "subnetworkUri": "base-uri"
-            }})
+            {"executionConfig": {"subnetworkUri": "base-uri"}}
+        )
 
         override_env_config = struct_pb2.Struct()
         override_env_config.update(
-            {"executionConfig": {
-                "subnetworkUri": "override-uri"
-            }})
+            {"executionConfig": {"subnetworkUri": "override-uri"}}
+        )
 
         override_runtime_config = struct_pb2.Struct()
-        override_runtime_config.update({
-            "version": "2.1",
-            "properties": {
-                "test": "false",
-                "overridden": "true"
+        override_runtime_config.update(
+            {
+                "version": "2.1",
+                "properties": {"test": "false", "overridden": "true"},
             }
-        })
+        )
 
         action = v1_protos.PysparkAction(
             name="dp-serverless-inline-override",
@@ -729,50 +824,59 @@ class TestConverterV1ToInternal(unittest.TestCase):
             engine=v1_protos.PysparkEngine(
                 dataproc_serverless=v1_protos.DataprocServerlessBatchEngine(
                     resource_profile=v1_protos.DataprocBatchResourceProfile(
-                        inline=v1_protos.DataprocBatchResourceProfile.
-                        InlineConfig(runtime_config=base_runtime_config,
-                                     environment_config=base_env_config),
-                        overrides=v1_protos.DataprocBatchResourceProfile.
-                        InlineConfig(
+                        inline=v1_protos.DataprocBatchResourceProfile.InlineConfig(
+                            runtime_config=base_runtime_config,
+                            environment_config=base_env_config,
+                        ),
+                        overrides=v1_protos.DataprocBatchResourceProfile.InlineConfig(
                             runtime_config=override_runtime_config,
-                            environment_config=override_env_config)))))
+                            environment_config=override_env_config,
+                        ),
+                    )
+                )
+            ),
+        )
 
         internal_action = self.converter._convert_dataproc_action(
-            action, "pyspark", self.defaults, self.labels)
+            action, "pyspark", self.defaults, self.labels
+        )
 
         expected_runtime = {
             "version": "2.1",
             "properties": {
                 "test": "false",
                 "override": "true",
-                "overridden": "true"
-            }
+                "overridden": "true",
+            },
         }
         expected_env = {
             "execution_config": {
                 "subnetwork_uri": "override-uri",
             }
         }
-        self.assertEqual(internal_action.config.resource_profile.runtime_config,
-                         expected_runtime)
+        self.assertEqual(
+            internal_action.config.resource_profile.runtime_config,
+            expected_runtime,
+        )
         self.assertEqual(
             internal_action.config.resource_profile.environment_config,
-            expected_env)
+            expected_env,
+        )
         self.assertEqual(internal_action.labels, self.labels)
 
     def test_convert_dataproc_serverless_path_config_with_overrides(self):
         """Tests a Dataproc Serverless action with path config and overrides."""
-        self.file_manager.read.return_value = ("definition:\n"
-                                               "  runtimeConfig:\n"
-                                               "    version: '2.1'\n"
-                                               "    properties:\n"
-                                               "      test: 'true'\n")
+        self.file_manager.read.return_value = (
+            "definition:\n"
+            "  runtimeConfig:\n"
+            "    version: '2.1'\n"
+            "    properties:\n"
+            "      test: 'true'\n"
+        )
         override_runtime_config = struct_pb2.Struct()
         override_runtime_config.update(
-            {"properties": {
-                "test": "false",
-                "overridden": "true"
-            }})
+            {"properties": {"test": "false", "overridden": "true"}}
+        )
 
         action = v1_protos.PysparkAction(
             name="dp-serverless-path-override",
@@ -781,22 +885,26 @@ class TestConverterV1ToInternal(unittest.TestCase):
                 dataproc_serverless=v1_protos.DataprocServerlessBatchEngine(
                     resource_profile=v1_protos.DataprocBatchResourceProfile(
                         path="gs://bucket/config.yaml",
-                        overrides=v1_protos.DataprocBatchResourceProfile.
-                        InlineConfig(
-                            runtime_config=override_runtime_config)))))
+                        overrides=v1_protos.DataprocBatchResourceProfile.InlineConfig(
+                            runtime_config=override_runtime_config
+                        ),
+                    )
+                )
+            ),
+        )
 
         internal_action = self.converter._convert_dataproc_action(
-            action, "pyspark", self.defaults, self.labels)
+            action, "pyspark", self.defaults, self.labels
+        )
 
         expected_runtime = {
             "version": "2.1",
-            "properties": {
-                "test": "false",
-                "overridden": "true"
-            }
+            "properties": {"test": "false", "overridden": "true"},
         }
-        self.assertEqual(internal_action.config.resource_profile.runtime_config,
-                         expected_runtime)
+        self.assertEqual(
+            internal_action.config.resource_profile.runtime_config,
+            expected_runtime,
+        )
         self.assertEqual(internal_action.labels, self.labels)
 
     def test_convert_dataproc_action_with_py_files(self):
@@ -998,15 +1106,20 @@ class TestConverterV1ToInternal(unittest.TestCase):
             name="bq-inline",
             execution_timeout="1h",
             query=v1_protos.Query(inline="SELECT 1"),
-            engine=v1_protos.SqlEngine(bigquery=v1_protos.BigQueryEngine(
-                location="US",
-                destination_table="p.d.t",
-                impersonation_chain=["sa@impersonate.com"],
-            )))
+            engine=v1_protos.SqlEngine(
+                bigquery=v1_protos.BigQueryEngine(
+                    location="US",
+                    destination_table="p.d.t",
+                    impersonation_chain=["sa@impersonate.com"],
+                )
+            ),
+        )
         internal_bq_inline = self.converter._convert_sql_action(
-            sql_bq_inline, self.defaults, self.labels)
-        self.assertIsInstance(internal_bq_inline,
-                              internal_actions.BqOperationActionModel)
+            sql_bq_inline, self.defaults, self.labels
+        )
+        self.assertIsInstance(
+            internal_bq_inline, internal_actions.BqOperationActionModel
+        )
         self.assertEqual(internal_bq_inline.query, "SELECT 1")
         self.assertIsNone(internal_bq_inline.filename)
         self.assertEqual(internal_bq_inline.config.location, "US")
@@ -1019,13 +1132,19 @@ class TestConverterV1ToInternal(unittest.TestCase):
         sql_bq_defaults = v1_protos.SqlAction(
             name="bq-defaults",
             query=v1_protos.Query(inline="SELECT 1"),
-            engine=v1_protos.SqlEngine(bigquery=v1_protos.BigQueryEngine(
-                # No location, should use default
-                destination_table="p.d.t", )))
+            engine=v1_protos.SqlEngine(
+                bigquery=v1_protos.BigQueryEngine(
+                    # No location, should use default
+                    destination_table="p.d.t",
+                )
+            ),
+        )
         internal_bq_defaults = self.converter._convert_sql_action(
-            sql_bq_defaults, self.defaults, self.labels)
-        self.assertEqual(internal_bq_defaults.config.location,
-                         "default-location")
+            sql_bq_defaults, self.defaults, self.labels
+        )
+        self.assertEqual(
+            internal_bq_defaults.config.location, "default-location"
+        )
         self.assertEqual(internal_bq_defaults.labels, self.labels)
 
     def test_convert_sql_action_bq_path(self):
@@ -1033,12 +1152,16 @@ class TestConverterV1ToInternal(unittest.TestCase):
         sql_bq_path = v1_protos.SqlAction(
             name="bq-path",
             query=v1_protos.Query(path="path/to/query.sql"),
-            engine=v1_protos.SqlEngine(bigquery=v1_protos.BigQueryEngine(
-                location="US")))
+            engine=v1_protos.SqlEngine(
+                bigquery=v1_protos.BigQueryEngine(location="US")
+            ),
+        )
         internal_bq_path = self.converter._convert_sql_action(
-            sql_bq_path, self.defaults, self.labels)
-        self.assertEqual(internal_bq_path.filename,
-                         "resolved/path/to/query.sql")
+            sql_bq_path, self.defaults, self.labels
+        )
+        self.assertEqual(
+            internal_bq_path.filename, "resolved/path/to/query.sql"
+        )
         self.assertEqual(internal_bq_path.labels, self.labels)
 
     def test_convert_sql_action_dataproc_serverless(self):
@@ -1054,26 +1177,37 @@ class TestConverterV1ToInternal(unittest.TestCase):
                     location="us-west1",
                     impersonation_chain=["sa@impersonate.com"],
                     resource_profile=v1_protos.DataprocBatchResourceProfile(
-                        inline=(v1_protos.DataprocBatchResourceProfile.
-                                InlineConfig(
-                                    runtime_config=runtime_config))))))
+                        inline=(
+                            v1_protos.DataprocBatchResourceProfile.InlineConfig(
+                                runtime_config=runtime_config
+                            )
+                        )
+                    ),
+                )
+            ),
+        )
         internal_dp_sql_inline = self.converter._convert_sql_action(
-            sql_dp_serverless_inline, self.defaults, self.labels)
+            sql_dp_serverless_inline, self.defaults, self.labels
+        )
 
-        self.assertIsInstance(internal_dp_sql_inline,
-                              internal_actions.DataprocOperatorActionModel)
+        self.assertIsInstance(
+            internal_dp_sql_inline, internal_actions.DataprocOperatorActionModel
+        )
         self.assertEqual(internal_dp_sql_inline.name, "dp-sql-inline")
         self.assertEqual(internal_dp_sql_inline.type, "sql")
         self.assertEqual(internal_dp_sql_inline.query, "SELECT 1")
         self.assertIsNone(internal_dp_sql_inline.filename)
-        self.assertEqual(internal_dp_sql_inline.engine.engine_type,
-                         "dataproc-serverless")
+        self.assertEqual(
+            internal_dp_sql_inline.engine.engine_type, "dataproc-serverless"
+        )
         self.assertEqual(internal_dp_sql_inline.region, "us-west1")
-        self.assertEqual(internal_dp_sql_inline.impersonation_chain,
-                         ["sa@impersonate.com"])
+        self.assertEqual(
+            internal_dp_sql_inline.impersonation_chain, ["sa@impersonate.com"]
+        )
         self.assertEqual(
             internal_dp_sql_inline.config.resource_profile.runtime_config,
-            {"version": "2.1"})
+            {"version": "2.1"},
+        )
         self.assertEqual(internal_dp_sql_inline.labels, self.labels)
         self.assertEqual(
             internal_dp_sql_inline.params, {"test_param": "test_value"}
@@ -1092,13 +1226,15 @@ class TestConverterV1ToInternal(unittest.TestCase):
                         project_id="my-project",
                     )
                 )
-            )
+            ),
         )
         internal_dp_sql = self.converter._convert_sql_action(
-            sql_dp_gce_existing, self.defaults, self.labels)
+            sql_dp_gce_existing, self.defaults, self.labels
+        )
 
-        self.assertIsInstance(internal_dp_sql,
-                              internal_actions.DataprocOperatorActionModel)
+        self.assertIsInstance(
+            internal_dp_sql, internal_actions.DataprocOperatorActionModel
+        )
         self.assertEqual(internal_dp_sql.name, "dp-gce-existing-sql")
         self.assertEqual(internal_dp_sql.type, "sql")
         self.assertEqual(internal_dp_sql.query, "SELECT 1")
@@ -1124,16 +1260,18 @@ class TestConverterV1ToInternal(unittest.TestCase):
                             inline=v1_protos.DataprocClusterResourceProfile.InlineConfig(
                                 cluster_config=cluster_config_struct
                             )
-                        )
+                        ),
                     )
                 )
-            )
+            ),
         )
         internal_dp_sql = self.converter._convert_sql_action(
-            sql_dp_gce_ephemeral, self.defaults, self.labels)
+            sql_dp_gce_ephemeral, self.defaults, self.labels
+        )
 
-        self.assertIsInstance(internal_dp_sql,
-                              internal_actions.DataprocOperatorActionModel)
+        self.assertIsInstance(
+            internal_dp_sql, internal_actions.DataprocOperatorActionModel
+        )
         self.assertEqual(internal_dp_sql.name, "dp-gce-eph-sql")
         self.assertEqual(internal_dp_sql.type, "sql")
         self.assertEqual(internal_dp_sql.query, "SELECT 1")
@@ -1141,7 +1279,10 @@ class TestConverterV1ToInternal(unittest.TestCase):
         self.assertEqual(internal_dp_sql.engine.cluster_mode, "ephemeral")
         self.assertEqual(internal_dp_sql.region, "us-central1")
         self.assertEqual(internal_dp_sql.config.cluster_name, "temp-cluster")
-        self.assertEqual(internal_dp_sql.config.cluster_config, {"config_bucket": "some-bucket"})
+        self.assertEqual(
+            internal_dp_sql.config.cluster_config,
+            {"config_bucket": "some-bucket"},
+        )
 
     def test_convert_sql_action_bigquery_with_params(self):
         """Tests conversion of a BigQuery SQL action with parameters."""
@@ -1165,10 +1306,12 @@ class TestConverterV1ToInternal(unittest.TestCase):
         sql_unknown_engine = v1_protos.SqlAction(
             name="unknown-sql",
             query=v1_protos.Query(inline="SELECT 1"),
-            engine=v1_protos.SqlEngine())
+            engine=v1_protos.SqlEngine(),
+        )
         with self.assertRaisesRegex(TypeError, "Unknown SQL engine type"):
-            self.converter._convert_sql_action(sql_unknown_engine,
-                                               self.defaults, self.labels)
+            self.converter._convert_sql_action(
+                sql_unknown_engine, self.defaults, self.labels
+            )
 
     def test_convert_pipeline_action_dbt_local(self):
         """Tests conversion of a dbt local execution action."""
@@ -1180,9 +1323,13 @@ class TestConverterV1ToInternal(unittest.TestCase):
                     airflow_worker=v1_protos.DbtAirflowExecution(
                         project_directory_path="dbt/project",
                         select_models=["model1"],
-                    ))))
+                    )
+                )
+            ),
+        )
         internal_dbt = self.converter._convert_pipeline_action(
-            dbt_action, self.defaults)
+            dbt_action, self.defaults
+        )
         self.assertIsInstance(internal_dbt, internal_actions.DBTActionModel)
         self.assertEqual(internal_dbt.source.path, "resolved/dbt/project")
         self.assertEqual(
@@ -1528,14 +1675,29 @@ class TestConverterV1ToInternal(unittest.TestCase):
         cases = [
             (
                 "http",
-                {"url": "https://marquez.example.com", "endpoint": "api/v1/lineage"},
-                {"enabled": True, "transport_type": "http", "url": "https://marquez.example.com", "endpoint": "api/v1/lineage"},
+                {
+                    "url": "https://marquez.example.com",
+                    "endpoint": "api/v1/lineage",
+                },
+                {
+                    "enabled": True,
+                    "transport_type": "http",
+                    "url": "https://marquez.example.com",
+                    "endpoint": "api/v1/lineage",
+                },
                 {"entry_group": "my-group", "include_entry_links": True},
             ),
             (
                 "config_path",
-                {"namespace": "config-ns", "config_path": "/etc/openlineage.yml"},
-                {"enabled": True, "namespace": "config-ns", "config_path": "/etc/openlineage.yml"},
+                {
+                    "namespace": "config-ns",
+                    "config_path": "/etc/openlineage.yml",
+                },
+                {
+                    "enabled": True,
+                    "namespace": "config-ns",
+                    "config_path": "/etc/openlineage.yml",
+                },
                 None,
             ),
             (
@@ -1546,8 +1708,18 @@ class TestConverterV1ToInternal(unittest.TestCase):
             ),
             (
                 "explicit_overrides",
-                {"enabled": True, "transport_type": "gcplineage", "project_id": "ovr-proj", "location": "asia-northeast1"},
-                {"enabled": True, "transport_type": "gcplineage", "project_id": "ovr-proj", "location": "asia-northeast1"},
+                {
+                    "enabled": True,
+                    "transport_type": "gcplineage",
+                    "project_id": "ovr-proj",
+                    "location": "asia-northeast1",
+                },
+                {
+                    "enabled": True,
+                    "transport_type": "gcplineage",
+                    "project_id": "ovr-proj",
+                    "location": "asia-northeast1",
+                },
                 None,
             ),
         ]
@@ -1570,12 +1742,21 @@ class TestConverterV1ToInternal(unittest.TestCase):
                         dbt=v1_protos.DbtFrameworkSpec(**spec_kw)
                     ),
                 )
-                converted = self.converter._convert_pipeline_action(action, self.defaults)
-                self.assertEqual(converted.lineage, internal_actions.DbtLineageModel(**model_kw))
+                converted = self.converter._convert_pipeline_action(
+                    action, self.defaults
+                )
+                self.assertEqual(
+                    converted.lineage,
+                    internal_actions.DbtLineageModel(**model_kw),
+                )
                 if kc_kw is not None:
-                    self.assertTrue(converted.knowledge_catalog.include_entry_links)
+                    self.assertTrue(
+                        converted.knowledge_catalog.include_entry_links
+                    )
 
-    def test_convert_pipeline_action_dbt_airflow_worker_with_lineage_fails(self):
+    def test_convert_pipeline_action_dbt_airflow_worker_with_lineage_fails(
+        self,
+    ):
         """Tests enabled OpenLineage on airflow_worker raises ValueError."""
         dbt_action = v1_protos.PipelineAction(
             name="dbt-local-lineage",
@@ -1634,25 +1815,33 @@ class TestConverterV1ToInternal(unittest.TestCase):
             framework=v1_protos.PipelineFramework(
                 dataform=v1_protos.DataformFrameworkSpec(
                     airflow_worker=v1_protos.DataformAirflowExecution(
-                        project_directory_path="dataform/project"))))
+                        project_directory_path="dataform/project"
+                    )
+                )
+            ),
+        )
         internal_df_local = self.converter._convert_pipeline_action(
-            dataform_local_action, self.defaults)
-        self.assertIsInstance(internal_df_local,
-                              internal_actions.DataformActionModel)
+            dataform_local_action, self.defaults
+        )
+        self.assertIsInstance(
+            internal_df_local, internal_actions.DataformActionModel
+        )
         self.assertEqual(internal_df_local.execution_mode, "local")
-        self.assertEqual(internal_df_local.dataform_project_path,
-                         "gs://bucket/resolved/dataform/project")
+        self.assertEqual(
+            internal_df_local.dataform_project_path,
+            "gs://bucket/resolved/dataform/project",
+        )
         self.assertEqual(internal_df_local.params, {"var1": "value1"})
 
     def test_convert_pipeline_action_dataform_service(self):
         """Tests conversion of a Dataform service execution action."""
         workflow_invocation_struct = struct_pb2.Struct()
-        workflow_invocation_struct.update({
-            "compilationResult": "some-compilation-result",
-            "invocationConfig": {
-                "includedTags": ["daily"]
+        workflow_invocation_struct.update(
+            {
+                "compilationResult": "some-compilation-result",
+                "invocationConfig": {"includedTags": ["daily"]},
             }
-        })
+        )
         dataform_service_action = v1_protos.PipelineAction(
             name="dataform-service-task",
             framework=v1_protos.PipelineFramework(
@@ -1662,32 +1851,40 @@ class TestConverterV1ToInternal(unittest.TestCase):
                         location="r",
                         repository_id="repo",
                         workflow_invocation=workflow_invocation_struct,
-                    ))))
+                    )
+                )
+            ),
+        )
         internal_df_service = self.converter._convert_pipeline_action(
-            dataform_service_action, self.defaults)
-        self.assertIsInstance(internal_df_service,
-                              internal_actions.DataformActionModel)
+            dataform_service_action, self.defaults
+        )
+        self.assertIsInstance(
+            internal_df_service, internal_actions.DataformActionModel
+        )
         self.assertEqual(internal_df_service.execution_mode, "service")
-        self.assertEqual(internal_df_service.dataform_service_config.project_id,
-                         "p")
-        self.assertEqual(internal_df_service.dataform_service_config.region, "r")
         self.assertEqual(
-            internal_df_service.dataform_service_config.workflow_invocation, {
+            internal_df_service.dataform_service_config.project_id, "p"
+        )
+        self.assertEqual(
+            internal_df_service.dataform_service_config.region, "r"
+        )
+        self.assertEqual(
+            internal_df_service.dataform_service_config.workflow_invocation,
+            {
                 "compilation_result": "some-compilation-result",
-                "invocation_config": {
-                    "included_tags": ["daily"]
-                }
-            })
+                "invocation_config": {"included_tags": ["daily"]},
+            },
+        )
 
     def test_convert_pipeline_action_dataform_service_with_defaults(self):
         """Tests conversion of a Dataform service action using defaults."""
         workflow_invocation_struct = struct_pb2.Struct()
-        workflow_invocation_struct.update({
-            "compilationResult": "some-compilation-result",
-            "invocationConfig": {
-                "includedTags": ["daily"]
+        workflow_invocation_struct.update(
+            {
+                "compilationResult": "some-compilation-result",
+                "invocationConfig": {"includedTags": ["daily"]},
             }
-        })
+        )
 
         dataform_service_defaults = v1_protos.PipelineAction(
             name="dataform-service-task-defaults",
@@ -1697,10 +1894,13 @@ class TestConverterV1ToInternal(unittest.TestCase):
                         # No project_id or location, should use defaults
                         repository_id="repo",
                         workflow_invocation=workflow_invocation_struct,
-                    ))))
-        internal_df_service_defaults = (
-            self.converter._convert_pipeline_action(dataform_service_defaults,
-                                                    self.defaults))
+                    )
+                )
+            ),
+        )
+        internal_df_service_defaults = self.converter._convert_pipeline_action(
+            dataform_service_defaults, self.defaults
+        )
         df_config = internal_df_service_defaults.dataform_service_config
         self.assertEqual(df_config.project_id, "default-project")
         self.assertEqual(df_config.region, "default-location")
@@ -1708,9 +1908,11 @@ class TestConverterV1ToInternal(unittest.TestCase):
     def test_convert_pipeline_action_dataform_service_params_validation(self):
         """Tests that params raises a ValueError for Dataform service."""
         workflow_invocation_struct = struct_pb2.Struct()
-        workflow_invocation_struct.update({
-            "compilationResult": "some-compilation-result",
-        })
+        workflow_invocation_struct.update(
+            {
+                "compilationResult": "some-compilation-result",
+            }
+        )
 
         dataform_service_invalid = v1_protos.PipelineAction(
             name="dataform-service-task-invalid",
@@ -1719,16 +1921,24 @@ class TestConverterV1ToInternal(unittest.TestCase):
                     dataform_service=v1_protos.DataformServiceExecution(
                         repository_id="repo",
                         workflow_invocation=workflow_invocation_struct,
-                    ))),
-            params={"some_param": "some_value"})
+                    )
+                )
+            ),
+            params={"some_param": "some_value"},
+        )
 
-        with self.assertRaisesRegex(ValueError, "not supported when executing Dataform using Dataform Service"):
-            self.converter._convert_pipeline_action(dataform_service_invalid,
-                                                    self.defaults)
+        with self.assertRaisesRegex(
+            ValueError,
+            "not supported when executing Dataform using Dataform Service",
+        ):
+            self.converter._convert_pipeline_action(
+                dataform_service_invalid, self.defaults
+            )
 
     def test_convert_airflow_task_action(self):
         """Tests conversion of AirflowTaskAction."""
         from google.protobuf.struct_pb2 import Struct
+
         params_struct = Struct()
         params_struct.update({"bash_command": "echo hello"})
         action = v1_protos.AirflowTaskAction(
@@ -1757,10 +1967,12 @@ class TestConverterV1ToInternal(unittest.TestCase):
     def test_convert_pipeline_action_unknown_framework(self):
         """Tests that an unknown pipeline framework raises a TypeError."""
         unknown_framework_action = v1_protos.PipelineAction(
-            name="unknown-framework", framework=v1_protos.PipelineFramework())
+            name="unknown-framework", framework=v1_protos.PipelineFramework()
+        )
         with self.assertRaisesRegex(TypeError, "Unknown pipeline framework"):
-            self.converter._convert_pipeline_action(unknown_framework_action,
-                                                    self.defaults)
+            self.converter._convert_pipeline_action(
+                unknown_framework_action, self.defaults
+            )
 
     def test_get_labels(self):
         """Tests the _get_labels method."""
@@ -1834,11 +2046,11 @@ class TestConverterV1ToInternal(unittest.TestCase):
 
         self.assertIsNone(internal_dts.config.requested_run_time)
         self.assertEqual(
-            internal_dts.config.requested_time_range, 
+            internal_dts.config.requested_time_range,
             {
                 "start_time": "2026-06-20T00:00:00Z",
-                "end_time": "2026-06-21T00:00:00Z"
-            }
+                "end_time": "2026-06-21T00:00:00Z",
+            },
         )
 
     def test_convert_data_ingestion_action_defaults(self):
@@ -2019,9 +2231,7 @@ class TestConverterV1ToInternal(unittest.TestCase):
         )
         self.assertEqual(config.instances_format, "bigquery")
         self.assertEqual(config.predictions_format, "bigquery")
-        self.assertEqual(
-            config.bigquery_source, "bq://my-proj.mlops.test_data"
-        )
+        self.assertEqual(config.bigquery_source, "bq://my-proj.mlops.test_data")
         self.assertIsNone(config.gcs_source)
         self.assertEqual(
             config.bigquery_destination_prefix, "bq://my-proj.mlops"
@@ -2087,7 +2297,9 @@ class TestConverterV1ToInternal(unittest.TestCase):
         v1_action.ai.name = "test-ai-dispatch"
         v1_action.ai.agent_platform.model_upload.model_name = "model1"
         v1_action.ai.agent_platform.model_upload.model_artifact_uri = "gs://b/m"
-        v1_action.ai.agent_platform.model_upload.serving_container_image_uri = "gcr.io/img"
+        v1_action.ai.agent_platform.model_upload.serving_container_image_uri = (
+            "gcr.io/img"
+        )
 
         internal_action = self.converter.convert_action(
             v1_action, self.defaults, self.labels
@@ -2669,7 +2881,9 @@ def test_convert_orchestration_pipeline_action_with_params_and_bindings(
 
     internal = converter.convert_action(action_proto, default_proto, {})
 
-    assert isinstance(internal, internal_actions.OrchestrationPipelineActionModel)
+    assert isinstance(
+        internal, internal_actions.OrchestrationPipelineActionModel
+    )
     assert internal.params == {"target_date": "2026-01-01", "limit": 50.0}
     assert internal.run_if == "true"
     assert internal.dynamic_bindings == {
