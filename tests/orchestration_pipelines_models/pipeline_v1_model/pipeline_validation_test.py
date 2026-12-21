@@ -91,12 +91,14 @@ class TestPipelineValidator(unittest.TestCase):
                 execution_config=ExecutionConfig(retries=1),
             ),
             actions=[
-                Action(python=PythonAction(
-                    name="valid-action-name",
-                    main_file_path="/path/to/script.py",
-                    python_callable="main",
-                    engine=PythonEngine(local=LocalEngine()),
-                ))
+                Action(
+                    python=PythonAction(
+                        name="valid-action-name",
+                        main_file_path="/path/to/script.py",
+                        python_callable="main",
+                        engine=PythonEngine(local=LocalEngine()),
+                    )
+                )
             ],
         )
 
@@ -111,9 +113,11 @@ class TestPipelineValidator(unittest.TestCase):
         """Tests failure when a required string field is empty."""
         self.pipeline.pipeline_id = ""
         with self.assertRaisesRegex(
-                ValueError,
-            ("Error for field 'pipeline_id': field is required and cannot be "
-             "an empty string."),
+            ValueError,
+            (
+                "Error for field 'pipeline_id': field is required and cannot be "
+                "an empty string."
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
 
@@ -121,15 +125,16 @@ class TestPipelineValidator(unittest.TestCase):
         """Tests failure when a required message field is not set."""
         self.pipeline.ClearField("defaults")
         with self.assertRaisesRegex(
-                ValueError, "Error for field 'defaults': field is required."):
+            ValueError, "Error for field 'defaults': field is required."
+        ):
             PipelineValidator.validate(self.pipeline)
 
     def test_regex_fails(self):
         """Tests failure when a string field does not match its regex pattern."""
         self.pipeline.pipeline_id = "invalid!"
         with self.assertRaisesRegex(
-                ValueError,
-                "Error for field 'pipeline_id': value 'invalid!' does not match regex pattern",
+            ValueError,
+            "Error for field 'pipeline_id': value 'invalid!' does not match regex pattern",
         ):
             PipelineValidator.validate(self.pipeline)
 
@@ -137,8 +142,8 @@ class TestPipelineValidator(unittest.TestCase):
         """Tests failure when a string field exceeds its maximum length."""
         self.pipeline.pipeline_id = "a" * 65
         with self.assertRaisesRegex(
-                ValueError,
-                "Error for field 'pipeline_id': length must be at most 64, but is 65"
+            ValueError,
+            "Error for field 'pipeline_id': length must be at most 64, but is 65",
         ):
             PipelineValidator.validate(self.pipeline)
 
@@ -146,8 +151,8 @@ class TestPipelineValidator(unittest.TestCase):
         """Tests failure when a numeric field is below its minimum value."""
         self.pipeline.defaults.execution_config.retries = -1
         with self.assertRaisesRegex(
-                ValueError,
-                "Error for field 'defaults.execution_config.retries': value -1 must be at least 0",
+            ValueError,
+            "Error for field 'defaults.execution_config.retries': value -1 must be at least 0",
         ):
             PipelineValidator.validate(self.pipeline)
 
@@ -155,8 +160,8 @@ class TestPipelineValidator(unittest.TestCase):
         """Tests failure when a repeated field has fewer items than required."""
         self.pipeline.ClearField("actions")
         with self.assertRaisesRegex(
-                ValueError,
-                "Error for field 'actions': must have at least 1 items, but has 0"
+            ValueError,
+            "Error for field 'actions': must have at least 1 items, but has 0",
         ):
             PipelineValidator.validate(self.pipeline)
 
@@ -164,32 +169,42 @@ class TestPipelineValidator(unittest.TestCase):
         """Tests failure when an enum field has the disallowed zero value."""
         self.pipeline.runner = PipelineRunner.pipeline_runner_undefined
         with self.assertRaisesRegex(
-                ValueError,
-                "Error for field 'runner': must not be the default enum value"
+            ValueError,
+            "Error for field 'runner': must not be the default enum value",
         ):
             PipelineValidator.validate(self.pipeline)
 
     def test_is_cron_expression_fails(self):
         """Tests failure for an invalid cron expression string."""
-        trigger = Trigger(schedule=ScheduleTrigger(
-            interval="not a cron", start_time="2025-01-01T00:00:00"))
+        trigger = Trigger(
+            schedule=ScheduleTrigger(
+                interval="not a cron", start_time="2025-01-01T00:00:00"
+            )
+        )
         self.pipeline.triggers.extend([trigger])
         with self.assertRaisesRegex(
-                ValueError,
-            (r"Error for field 'triggers\[0\].schedule.interval': "
-             r".*Invalid CRON expression"),
+            ValueError,
+            (
+                r"Error for field 'triggers\[0\].schedule.interval': "
+                r".*Invalid CRON expression"
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
 
     def test_is_iso8601_timestamp_fails(self):
         """Tests failure for an invalid ISO 8601 timestamp string."""
-        trigger = Trigger(schedule=ScheduleTrigger(interval="* * * * *",
-                                                   start_time="2025/01/01"))
+        trigger = Trigger(
+            schedule=ScheduleTrigger(
+                interval="* * * * *", start_time="2025/01/01"
+            )
+        )
         self.pipeline.triggers.extend([trigger])
         with self.assertRaisesRegex(
-                ValueError,
-            (r"Error for field 'triggers\[0\].schedule.start_time': "
-             r"Invalid isoformat string: '2025/01/01'"),
+            ValueError,
+            (
+                r"Error for field 'triggers\[0\].schedule.start_time': "
+                r"Invalid isoformat string: '2025/01/01'"
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
 
@@ -285,43 +300,55 @@ class TestPipelineValidator(unittest.TestCase):
 
     def test_is_iso8601_timestamp_start_time_trailing_quotes(self):
         """Tests descriptive error when start_time has mismatched trailing quotes."""
-        trigger = Trigger(schedule=ScheduleTrigger(
-            interval="* * * * *",
-            start_time='2025-10-01T00:00:00"\'',  # trailing quotes
-        ))
+        trigger = Trigger(
+            schedule=ScheduleTrigger(
+                interval="* * * * *",
+                start_time="2025-10-01T00:00:00\"'",  # trailing quotes
+            )
+        )
         self.pipeline.triggers.extend([trigger])
         with self.assertRaisesRegex(
-                ValueError,
-            (r"Error for field 'triggers\[0\].schedule.start_time': "
-             r"mismatched quote boundaries\."),
+            ValueError,
+            (
+                r"Error for field 'triggers\[0\].schedule.start_time': "
+                r"mismatched quote boundaries\."
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
 
     def test_is_iso8601_timestamp_end_time_leading_quote(self):
         """Tests descriptive error when end_time has a mismatched leading quote."""
-        trigger = Trigger(schedule=ScheduleTrigger(
-            interval="* * * * *",
-            start_time="2025-09-01T00:00:00",
-            end_time='"2026-10-01T00:00:00',  # leading quote
-        ))
+        trigger = Trigger(
+            schedule=ScheduleTrigger(
+                interval="* * * * *",
+                start_time="2025-09-01T00:00:00",
+                end_time='"2026-10-01T00:00:00',  # leading quote
+            )
+        )
         self.pipeline.triggers.extend([trigger])
         with self.assertRaisesRegex(
-                ValueError,
-            (r"Error for field 'triggers\[0\].schedule.end_time': "
-             r"mismatched quote boundaries\."),
+            ValueError,
+            (
+                r"Error for field 'triggers\[0\].schedule.end_time': "
+                r"mismatched quote boundaries\."
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
 
     def test_is_cron_expression_trailing_quote(self):
         """Tests descriptive error when cron interval has a mismatched trailing quote."""
-        trigger = Trigger(schedule=ScheduleTrigger(
-            interval='* * * * *"', start_time="2025-01-01T00:00:00"
-        ))
+        trigger = Trigger(
+            schedule=ScheduleTrigger(
+                interval='* * * * *"', start_time="2025-01-01T00:00:00"
+            )
+        )
         self.pipeline.triggers.extend([trigger])
         with self.assertRaisesRegex(
-                ValueError,
-            (r"Error for field 'triggers\[0\].schedule.interval': "
-             r"mismatched quote boundaries\."),
+            ValueError,
+            (
+                r"Error for field 'triggers\[0\].schedule.interval': "
+                r"mismatched quote boundaries\."
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
 
@@ -329,49 +356,58 @@ class TestPipelineValidator(unittest.TestCase):
         """Tests descriptive error when duration has a mismatched leading quote."""
         self.pipeline.actions[0].python.execution_timeout = '"1h'
         with self.assertRaisesRegex(
-                ValueError,
-            (r"Error for field 'actions\[0\].python.execution_timeout': "
-             r"mismatched quote boundaries\."),
+            ValueError,
+            (
+                r"Error for field 'actions\[0\].python.execution_timeout': "
+                r"mismatched quote boundaries\."
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
 
     def test_iana_timezone_leading_quote(self):
         """Tests descriptive error when timezone has a mismatched leading quote."""
-        trigger = Trigger(schedule=ScheduleTrigger(
-            interval="* * * * *",
-            start_time="2025-01-01T00:00:00",
-            timezone='"UTC',
-        ))
+        trigger = Trigger(
+            schedule=ScheduleTrigger(
+                interval="* * * * *",
+                start_time="2025-01-01T00:00:00",
+                timezone='"UTC',
+            )
+        )
         self.pipeline.triggers.extend([trigger])
         with self.assertRaisesRegex(
-                ValueError,
-            (r"Error for field 'triggers\[0\].schedule.timezone': "
-             r"mismatched quote boundaries\."),
+            ValueError,
+            (
+                r"Error for field 'triggers\[0\].schedule.timezone': "
+                r"mismatched quote boundaries\."
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
-
 
     def test_duration_fails(self):
         """Tests failure for an invalid duration string."""
         self.pipeline.actions[0].python.execution_timeout = "10 minutes"
         with self.assertRaisesRegex(
-                ValueError,
-                r"Error for field 'actions\[0\].python.execution_timeout': Invalid duration format",
+            ValueError,
+            r"Error for field 'actions\[0\].python.execution_timeout': Invalid duration format",
         ):
             PipelineValidator.validate(self.pipeline)
 
     def test_is_iana_timezone_fails(self):
         """Tests failure for an invalid IANA timezone string."""
-        trigger = Trigger(schedule=ScheduleTrigger(
-            interval="* * * * *",
-            start_time="2025-01-01T00:00:00",
-            timezone="Mars/Olympus_Mons",
-        ))
+        trigger = Trigger(
+            schedule=ScheduleTrigger(
+                interval="* * * * *",
+                start_time="2025-01-01T00:00:00",
+                timezone="Mars/Olympus_Mons",
+            )
+        )
         self.pipeline.triggers.extend([trigger])
         with self.assertRaisesRegex(
-                ValueError,
-            (r"Error for field 'triggers\[0\].schedule.timezone': "
-             r".*is not a valid timezone"),
+            ValueError,
+            (
+                r"Error for field 'triggers\[0\].schedule.timezone': "
+                r".*is not a valid timezone"
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
 
@@ -379,22 +415,24 @@ class TestPipelineValidator(unittest.TestCase):
         """Tests that validation recurses into nested messages."""
         self.pipeline.defaults.execution_config.retries = -1
         with self.assertRaisesRegex(
-                ValueError,
-                "Error for field 'defaults.execution_config.retries': value -1 must be at least 0",
+            ValueError,
+            "Error for field 'defaults.execution_config.retries': value -1 must be at least 0",
         ):
             PipelineValidator.validate(self.pipeline)
 
     def test_repeated_message_validation_fails(self):
         """Tests that validation recurses into items in a repeated message field."""
-        invalid_action = Action(pyspark=PysparkAction(
-            name="invalid-pyspark",
-            main_file_path="/path/to/job.py",
-            # Missing required 'engine' field
-        ))
+        invalid_action = Action(
+            pyspark=PysparkAction(
+                name="invalid-pyspark",
+                main_file_path="/path/to/job.py",
+                # Missing required 'engine' field
+            )
+        )
         self.pipeline.actions.extend([invalid_action])
         with self.assertRaisesRegex(
-                ValueError,
-                r"Error for field 'actions\[1\].pyspark.engine': field is required",
+            ValueError,
+            r"Error for field 'actions\[1\].pyspark.engine': field is required",
         ):
             PipelineValidator.validate(self.pipeline)
 
@@ -414,9 +452,9 @@ class TestPipelineValidator(unittest.TestCase):
         """Tests that shorthand and ISO 8601 duration strings pass validation."""
         for valid_duration in ("1h 30m", "PT30M", "PT1H30M", "P1DT2H", "P2W"):
             with self.subTest(duration=valid_duration):
-                self.pipeline.actions[0].python.execution_timeout = (
-                    valid_duration
-                )
+                self.pipeline.actions[
+                    0
+                ].python.execution_timeout = valid_duration
                 try:
                     PipelineValidator.validate(self.pipeline)
                 except ValueError as e:
@@ -480,48 +518,57 @@ class TestPipelineValidator(unittest.TestCase):
 
     def test_duplicate_action_name_fails(self):
         """Tests failure when two actions have the same name."""
-        duplicate_action = Action(python=PythonAction(
-            name="valid-action-name",  # Same name as the one in setUp
-            main_file_path="/path/to/another/script.py",
-            python_callable="main",
-            engine=PythonEngine(local=LocalEngine()),
-        ))
+        duplicate_action = Action(
+            python=PythonAction(
+                name="valid-action-name",  # Same name as the one in setUp
+                main_file_path="/path/to/another/script.py",
+                python_callable="main",
+                engine=PythonEngine(local=LocalEngine()),
+            )
+        )
         self.pipeline.actions.extend([duplicate_action])
         with self.assertRaisesRegex(
-                ValueError,
-            (r"Error for field 'actions\[1\].python.name': "
-             r"Duplicate action name 'valid-action-name' found."),
+            ValueError,
+            (
+                r"Error for field 'actions\[1\].python.name': "
+                r"Duplicate action name 'valid-action-name' found."
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
 
     def test_undefined_dependency_fails(self):
         """Tests failure when an action depends on a non-existent action."""
-        self.pipeline.actions[0].python.depends_on.append(
-            "non-existent-action")
+        self.pipeline.actions[0].python.depends_on.append("non-existent-action")
         with self.assertRaisesRegex(
-                ValueError,
-            (r"Error for field 'actions\[0\].python.depends_on': "
-             r"Action 'valid-action-name' depends on undefined action "
-             r"'non-existent-action'."),
+            ValueError,
+            (
+                r"Error for field 'actions\[0\].python.depends_on': "
+                r"Action 'valid-action-name' depends on undefined action "
+                r"'non-existent-action'."
+            ),
         ):
             PipelineValidator.validate(self.pipeline)
 
     def test_validation_success_when_no_cycle(self):
         """Tests success when pipeline has no circular flow."""
-        action_2 = Action(python=PythonAction(
-                    name="valid-action-name-2",
-                    main_file_path="/path/to/script.py",
-                    python_callable="main",
-                    engine=PythonEngine(local=LocalEngine()),
-                    depends_on=[self.pipeline.actions[0].python.name]
-                ))
-        action_3 = Action(python=PythonAction(
-                    name="valid-action-name-3",
-                    main_file_path="/path/to/script.py",
-                    python_callable="main",
-                    engine=PythonEngine(local=LocalEngine()),
-                    depends_on=[action_2.python.name]
-                ))
+        action_2 = Action(
+            python=PythonAction(
+                name="valid-action-name-2",
+                main_file_path="/path/to/script.py",
+                python_callable="main",
+                engine=PythonEngine(local=LocalEngine()),
+                depends_on=[self.pipeline.actions[0].python.name],
+            )
+        )
+        action_3 = Action(
+            python=PythonAction(
+                name="valid-action-name-3",
+                main_file_path="/path/to/script.py",
+                python_callable="main",
+                engine=PythonEngine(local=LocalEngine()),
+                depends_on=[action_2.python.name],
+            )
+        )
         self.pipeline.actions.append(action_2)
         self.pipeline.actions.append(action_3)
 
@@ -531,35 +578,40 @@ class TestPipelineValidator(unittest.TestCase):
         except ValueError as e:
             caught_exception = e
 
-        self.assertIsNone(caught_exception, f"Validation raised {caught_exception}")
+        self.assertIsNone(
+            caught_exception, f"Validation raised {caught_exception}"
+        )
 
     def test_validation_fails_when_cycle_exists(self):
         """Tests failure when actions have circular dependencies."""
-        action_2 = Action(python=PythonAction(
-                    name="valid-action-name-2",
-                    main_file_path="/path/to/script.py",
-                    python_callable="main",
-                    engine=PythonEngine(local=LocalEngine()),
-                    depends_on=[self.pipeline.actions[0].python.name]
-                ))
-        action_3 = Action(python=PythonAction(
-                    name="valid-action-name-3",
-                    main_file_path="/path/to/script.py",
-                    python_callable="main",
-                    engine=PythonEngine(local=LocalEngine()),
-                    depends_on=[action_2.python.name]
-                ))
+        action_2 = Action(
+            python=PythonAction(
+                name="valid-action-name-2",
+                main_file_path="/path/to/script.py",
+                python_callable="main",
+                engine=PythonEngine(local=LocalEngine()),
+                depends_on=[self.pipeline.actions[0].python.name],
+            )
+        )
+        action_3 = Action(
+            python=PythonAction(
+                name="valid-action-name-3",
+                main_file_path="/path/to/script.py",
+                python_callable="main",
+                engine=PythonEngine(local=LocalEngine()),
+                depends_on=[action_2.python.name],
+            )
+        )
         # add other actions and incorrect dependency
         self.pipeline.actions[0].python.depends_on.append(action_3.python.name)
         self.pipeline.actions.append(action_2)
         self.pipeline.actions.append(action_3)
 
         with self.assertRaisesRegex(
-                ValueError,
+            ValueError,
             (r"Circular dependency detected: "),
         ):
             PipelineValidator.validate(self.pipeline)
-
 
     def test_valid_ai_action_succeeds(self):
         """Tests that a pipeline with a valid AI action passes validation."""
@@ -822,9 +874,7 @@ class TestPipelineValidator(unittest.TestCase):
 
     def test_defaults_retry_policy_zero_max_retries_passes(self):
         """Tests that explicitly setting max_retries=0 passes validation."""
-        self.pipeline.defaults.retry_policy.CopyFrom(
-            RetryPolicy(max_retries=0)
-        )
+        self.pipeline.defaults.retry_policy.CopyFrom(RetryPolicy(max_retries=0))
         PipelineValidator.validate(self.pipeline)
 
     def test_defaults_retry_policy_missing_retry_delay_fails(self):
@@ -1331,15 +1381,44 @@ def base_pipeline():
 @pytest.mark.parametrize(
     ("param_name", "param_type", "default_value", "error_pattern"),
     [
-        ("invalid-name", Parameter.Type.string, struct_pb2.Value(string_value="v"), r"Error for field 'parameters\['invalid-name'\]': invalid parameter name"),
-        ("param", Parameter.Type.type_undefined, struct_pb2.Value(string_value="v"), r"Error for field 'parameters\['param'\]\.type': must not be the default enum value"),
-        ("param", Parameter.Type.string, None, r"Error for field 'parameters\['param'\]\.default_value': field is required"),
-        ("param", Parameter.Type.string, struct_pb2.Value(null_value=struct_pb2.NULL_VALUE), r"Error for field 'parameters\['param'\]\.default_value': non-null default value is required"),
-        ("param", Parameter.Type.number, struct_pb2.Value(string_value="not-a-number"), r"default value kind 'string_value' does not match parameter type 'number'"),
+        (
+            "invalid-name",
+            Parameter.Type.string,
+            struct_pb2.Value(string_value="v"),
+            r"Error for field 'parameters\['invalid-name'\]': invalid parameter name",
+        ),
+        (
+            "param",
+            Parameter.Type.type_undefined,
+            struct_pb2.Value(string_value="v"),
+            r"Error for field 'parameters\['param'\]\.type': must not be the default enum value",
+        ),
+        (
+            "param",
+            Parameter.Type.string,
+            None,
+            r"Error for field 'parameters\['param'\]\.default_value': field is required",
+        ),
+        (
+            "param",
+            Parameter.Type.string,
+            struct_pb2.Value(null_value=struct_pb2.NULL_VALUE),
+            r"Error for field 'parameters\['param'\]\.default_value': non-null default value is required",
+        ),
+        (
+            "param",
+            Parameter.Type.number,
+            struct_pb2.Value(string_value="not-a-number"),
+            r"default value kind 'string_value' does not match parameter type 'number'",
+        ),
         (
             "param",
             Parameter.Type.array,
-            struct_pb2.Value(list_value=struct_pb2.ListValue(values=[struct_pb2.Value(null_value=struct_pb2.NULL_VALUE)])),
+            struct_pb2.Value(
+                list_value=struct_pb2.ListValue(
+                    values=[struct_pb2.Value(null_value=struct_pb2.NULL_VALUE)]
+                )
+            ),
             r"array parameter defaults must contain only non-null primitive values",
         ),
     ],
@@ -1358,15 +1437,51 @@ def test_parameter_definitions_invalid(
 @pytest.mark.parametrize(
     ("root_bindings", "action_bindings", "error_pattern"),
     [
-        ({"pipeline_id": "parameters.env"}, {}, "Error for field 'pipeline_id': field is not parameterizable"),
-        ({"actions[0].python.execution_timeout": "parameters.env"}, {}, "action-level binding .* must be defined in the action's own 'dynamic_bindings'"),
-        ({"triggers[0]": "parameters.env"}, {}, "Error for field 'triggers': field is not parameterizable"),
-        ({}, {"main_file_path": "parameters.env"}, r"Error for field 'actions\[0\]\.python\.main_file_path': field is not parameterizable"),
-        ({}, {"engine": "parameters.env"}, r"Error for field 'actions\[0\]\.python\.engine': field is not parameterizable"),
-        ({}, {"labels[0]": "parameters.env"}, r"Error for field 'actions\[0\]\.python\.dynamic_bindings': invalid field 'labels\[0\]'"),
-        ({"notifications.on_pipeline_failure.email[0]": "parameters.env"}, {}, r"Error for field 'notifications\.on_pipeline_failure\.email': individual list elements cannot be parameterized"),
-        ({}, {"execution_timeout.sub": "parameters.env"}, r"Error for field 'actions\[0\]\.python\.execution_timeout': primitive and repeated fields must be parameterized as a whole property"),
-        ({}, {"unknown_field": "parameters.env"}, r"Error for field 'actions\[0\]\.python\.dynamic_bindings': invalid field 'unknown_field'"),
+        (
+            {"pipeline_id": "parameters.env"},
+            {},
+            "Error for field 'pipeline_id': field is not parameterizable",
+        ),
+        (
+            {"actions[0].python.execution_timeout": "parameters.env"},
+            {},
+            "action-level binding .* must be defined in the action's own 'dynamic_bindings'",
+        ),
+        (
+            {"triggers[0]": "parameters.env"},
+            {},
+            "Error for field 'triggers': field is not parameterizable",
+        ),
+        (
+            {},
+            {"main_file_path": "parameters.env"},
+            r"Error for field 'actions\[0\]\.python\.main_file_path': field is not parameterizable",
+        ),
+        (
+            {},
+            {"engine": "parameters.env"},
+            r"Error for field 'actions\[0\]\.python\.engine': field is not parameterizable",
+        ),
+        (
+            {},
+            {"labels[0]": "parameters.env"},
+            r"Error for field 'actions\[0\]\.python\.dynamic_bindings': invalid field 'labels\[0\]'",
+        ),
+        (
+            {"notifications.on_pipeline_failure.email[0]": "parameters.env"},
+            {},
+            r"Error for field 'notifications\.on_pipeline_failure\.email': individual list elements cannot be parameterized",
+        ),
+        (
+            {},
+            {"execution_timeout.sub": "parameters.env"},
+            r"Error for field 'actions\[0\]\.python\.execution_timeout': primitive and repeated fields must be parameterized as a whole property",
+        ),
+        (
+            {},
+            {"unknown_field": "parameters.env"},
+            r"Error for field 'actions\[0\]\.python\.dynamic_bindings': invalid field 'unknown_field'",
+        ),
     ],
 )
 def test_dynamic_bindings_invalid_targets(
@@ -1382,22 +1497,69 @@ def test_dynamic_bindings_invalid_targets(
 @pytest.mark.parametrize(
     ("overrides", "error_pattern"),
     [
-        ({"root_bindings": {"defaults.project_id": "outputs.step_1.value.proj"}}, r"pipeline-level dynamic bindings cannot reference 'outputs\.\*'"),
-        ({"root_bindings": {"defaults.project_id": "run.unknown"}}, "Invalid or unknown reference 'run.unknown'"),
-        ({"root_bindings": {"defaults.project_id": "parameters.missing"}}, "references undefined parameter 'missing'"),
-        ({"step2_bindings": {"execution_timeout": "outputs.non_existent.value.t"}}, "references undefined action 'non_existent'"),
-        ({"step2_depends_on": [], "step2_bindings": {"execution_timeout": "outputs.step_1.value.t"}}, "references outputs of action 'step_1', which is not in 'depends_on'"),
-        ({"step1_run_if": "parameters.env == 'prod'", "step2_bindings": {"execution_timeout": "outputs.step_1.value.t"}}, r"Upstream action 'step_1' may be skipped; guard with 'has\(outputs\.step_1\.\.\.\)'"),
-        ({"step1_trigger_rule": TriggerRule.all_done, "step2_run_if": "outputs.step_1.value.ok"}, r"Upstream action 'step_1' may be skipped; guard with 'has\(outputs\.step_1\.\.\.\)'"),
+        (
+            {
+                "root_bindings": {
+                    "defaults.project_id": "outputs.step_1.value.proj"
+                }
+            },
+            r"pipeline-level dynamic bindings cannot reference 'outputs\.\*'",
+        ),
+        (
+            {"root_bindings": {"defaults.project_id": "run.unknown"}},
+            "Invalid or unknown reference 'run.unknown'",
+        ),
+        (
+            {"root_bindings": {"defaults.project_id": "parameters.missing"}},
+            "references undefined parameter 'missing'",
+        ),
+        (
+            {
+                "step2_bindings": {
+                    "execution_timeout": "outputs.non_existent.value.t"
+                }
+            },
+            "references undefined action 'non_existent'",
+        ),
+        (
+            {
+                "step2_depends_on": [],
+                "step2_bindings": {
+                    "execution_timeout": "outputs.step_1.value.t"
+                },
+            },
+            "references outputs of action 'step_1', which is not in 'depends_on'",
+        ),
+        (
+            {
+                "step1_run_if": "parameters.env == 'prod'",
+                "step2_bindings": {
+                    "execution_timeout": "outputs.step_1.value.t"
+                },
+            },
+            r"Upstream action 'step_1' may be skipped; guard with 'has\(outputs\.step_1\.\.\.\)'",
+        ),
+        (
+            {
+                "step1_trigger_rule": TriggerRule.all_done,
+                "step2_run_if": "outputs.step_1.value.ok",
+            },
+            r"Upstream action 'step_1' may be skipped; guard with 'has\(outputs\.step_1\.\.\.\)'",
+        ),
     ],
 )
 def test_dynamic_bindings_and_run_if_expression_errors(
     base_pipeline, overrides, error_pattern
 ):
     base_pipeline.dynamic_bindings.update(overrides.get("root_bindings", {}))
-    step1, step2 = base_pipeline.actions[0].python, base_pipeline.actions[1].python
+    step1, step2 = (
+        base_pipeline.actions[0].python,
+        base_pipeline.actions[1].python,
+    )
     step1.run_if = overrides.get("step1_run_if", "")
-    step1.trigger_rule = overrides.get("step1_trigger_rule", TriggerRule.trigger_rule_undefined)
+    step1.trigger_rule = overrides.get(
+        "step1_trigger_rule", TriggerRule.trigger_rule_undefined
+    )
     if "step2_depends_on" in overrides:
         del step2.depends_on[:]
         step2.depends_on.extend(overrides["step2_depends_on"])
@@ -1408,7 +1570,9 @@ def test_dynamic_bindings_and_run_if_expression_errors(
         PipelineValidator.validate(base_pipeline)
 
 
-def test_dynamic_bindings_bypass_format_checks_and_allow_has_guard(base_pipeline):
+def test_dynamic_bindings_bypass_format_checks_and_allow_has_guard(
+    base_pipeline,
+):
     base_pipeline.defaults.project_id = ""
     base_pipeline.dynamic_bindings["defaults.project_id"] = "parameters.env"
     base_pipeline.actions[0].python.run_if = "parameters.env == 'prod'"
@@ -1656,9 +1820,9 @@ def test_notebook_action_parameterizable_output_uri_prefix(base_pipeline):
     )
     PipelineValidator.validate(base_pipeline)
 
-    base_pipeline.actions[-1].notebook.dynamic_bindings[
-        "output_uri_prefix"
-    ] = "parameters.undefined_param"
+    base_pipeline.actions[-1].notebook.dynamic_bindings["output_uri_prefix"] = (
+        "parameters.undefined_param"
+    )
     with pytest.raises(
         ValueError,
         match=r"actions\[2\]\.notebook\.output_uri_prefix.*undefined parameter 'undefined_param'",
@@ -1763,7 +1927,9 @@ def _make_dbt_isolated_action(
         ({"resources": {"cpu": "500m"}}, None, None),
         ({"resources": {"memory": "1024Mi"}}, None, None),
         (
-            {"custom_image_uri": "my-reg.example.com:5000/org/dbt@sha256:abc123"},
+            {
+                "custom_image_uri": "my-reg.example.com:5000/org/dbt@sha256:abc123"
+            },
             None,
             None,
         ),
@@ -1775,14 +1941,21 @@ def _make_dbt_isolated_action(
         (
             {},
             {
-                "enabled": True, "namespace": "prod-dbt",
-                "transport_type": "gcplineage", "project_id": "p", "location": "eu",
+                "enabled": True,
+                "namespace": "prod-dbt",
+                "transport_type": "gcplineage",
+                "project_id": "p",
+                "location": "eu",
             },
             {"entry_group": "my-dbt-group"},
         ),
         (
             {},
-            {"transport_type": "http", "url": "https://m.example", "endpoint": "api/v1"},
+            {
+                "transport_type": "http",
+                "url": "https://m.example",
+                "endpoint": "api/v1",
+            },
             None,
         ),
         ({}, {"url": "http://localhost:5000"}, None),
@@ -1844,7 +2017,11 @@ def test_dbt_isolated_and_lineage_valid_configs_succeed(
             "isolated.custom_image_uri",
         ),
         (
-            {"isolated_kwargs": {"custom_image_uri": "gcr.io/my-proj/dbt:{bad"}},
+            {
+                "isolated_kwargs": {
+                    "custom_image_uri": "gcr.io/my-proj/dbt:{bad"
+                }
+            },
             "isolated.custom_image_uri",
         ),
         (
@@ -1954,20 +2131,36 @@ def test_dbt_lineage_disabled_on_airflow_worker_succeeds(base_pipeline):
 @pytest.mark.parametrize(
     ("lineage_kwargs", "use_worker", "match"),
     [
-        ({}, True, r"dbt\.lineage':.*only supported when executing dbt in isolated mode"),
+        (
+            {},
+            True,
+            r"dbt\.lineage':.*only supported when executing dbt in isolated mode",
+        ),
         ({"transport_type": "kafka"}, False, r"dbt\.lineage\.transport_type"),
         ({"url": "ftp://invalid.example.com"}, False, r"dbt\.lineage\.url"),
         ({"url": "https:///"}, False, r"dbt\.lineage\.url"),
         ({"url": "http://?foo"}, False, r"dbt\.lineage\.url"),
         ({"url": "https://u:p@m.example"}, False, r"dbt\.lineage\.url"),
-        ({"transport_type": "http"}, False, r"dbt\.lineage\.url.*required when transport_type is 'http'"),
         (
-            {"transport_type": "http", "url": "https://m.example", "project_id": "p"},
+            {"transport_type": "http"},
+            False,
+            r"dbt\.lineage\.url.*required when transport_type is 'http'",
+        ),
+        (
+            {
+                "transport_type": "http",
+                "url": "https://m.example",
+                "project_id": "p",
+            },
             False,
             r"dbt\.lineage\.project_id.*only supported when transport_type is 'gcplineage'",
         ),
         (
-            {"transport_type": "http", "url": "https://m.example", "location": "us"},
+            {
+                "transport_type": "http",
+                "url": "https://m.example",
+                "location": "us",
+            },
             False,
             r"dbt\.lineage\.location.*only supported when transport_type is 'gcplineage'",
         ),
@@ -1993,9 +2186,19 @@ def test_dbt_lineage_disabled_on_airflow_worker_succeeds(base_pipeline):
         ),
     ],
     ids=[
-        "worker", "bad_transport", "url_ftp", "url_empty", "url_query",
-        "url_userinfo", "http_no_url", "http_proj", "http_loc",
-        "gcp_url", "gcp_endpoint", "cfg_transport", "cfg_url",
+        "worker",
+        "bad_transport",
+        "url_ftp",
+        "url_empty",
+        "url_query",
+        "url_userinfo",
+        "http_no_url",
+        "http_proj",
+        "http_loc",
+        "gcp_url",
+        "gcp_endpoint",
+        "cfg_transport",
+        "cfg_url",
     ],
 )
 def test_dbt_lineage_invalid_configs_fail(

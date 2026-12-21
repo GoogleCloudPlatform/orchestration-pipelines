@@ -18,9 +18,11 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from orchestration_pipelines_models.orchestration_pipelines_model import (
-    OrchestrationPipelinesModel, )
+    OrchestrationPipelinesModel,
+)
 from orchestration_pipelines_models.pipeline_v1_model.protos.orchestration_pipeline_pb2 import (
-    OrchestrationPipeline, )
+    OrchestrationPipeline,
+)
 
 
 class TestOrchestrationPipelinesModel(unittest.TestCase):
@@ -78,7 +80,7 @@ class TestOrchestrationPipelinesModel(unittest.TestCase):
 
         expected_builder_dict = {
             "model_version": "1.0",
-            "some_key": "some_value"
+            "some_key": "some_value",
         }
         mock_builder.build.assert_called_once_with(expected_builder_dict)
 
@@ -89,14 +91,16 @@ class TestOrchestrationPipelinesModel(unittest.TestCase):
 
     def test_build_missing_model_version_raises_error(self):
         """Tests that a missing modelVersion raises a ValueError."""
-        with self.assertRaisesRegex(ValueError,
-                                    "Invalid or missing 'model_version'"):
+        with self.assertRaisesRegex(
+            ValueError, "Invalid or missing 'model_version'"
+        ):
             OrchestrationPipelinesModel.build({"some_key": "some_value"})
 
     def test_build_unsupported_model_version_raises_error(self):
         """Tests that an unsupported modelVersion raises a ValueError."""
-        with self.assertRaisesRegex(ValueError,
-                                    "Invalid or missing 'model_version'"):
+        with self.assertRaisesRegex(
+            ValueError, "Invalid or missing 'model_version'"
+        ):
             OrchestrationPipelinesModel.build({"modelVersion": "99.0"})
 
 

@@ -17,9 +17,13 @@
 import unittest
 
 from orchestration_pipelines_models.manifest.manifest import (
-    VersionDeploymentInfo, Manifest)
+    VersionDeploymentInfo,
+    Manifest,
+)
 from orchestration_pipelines_models.manifest.manifest_pb2 import (
-    Manifest as ManifestModel, DeploymentOrigination)
+    Manifest as ManifestModel,
+    DeploymentOrigination,
+)
 
 
 class TestManifest(unittest.TestCase):
@@ -28,10 +32,8 @@ class TestManifest(unittest.TestCase):
     def setUp(self):
         """Set up a sample manifest object for testing."""
         self.manifest_dict = {
-            "bundle":
-            "test-bundle",
-            "default_version":
-            "v2",
+            "bundle": "test-bundle",
+            "default_version": "v2",
             "paused_pipelines": ["pipeline-a"],
             "versions_history": [
                 {
@@ -115,24 +117,29 @@ class TestManifest(unittest.TestCase):
         """Tests the is_pipeline_in_bundle method, ensuring it uses the latest version entry."""
         # The latest "v2" entry contains "pipeline-c", not "pipeline-d"
         self.assertTrue(
-            self.manifest_wrapper.is_pipeline_in_bundle("v2", "pipeline-c"))
+            self.manifest_wrapper.is_pipeline_in_bundle("v2", "pipeline-c")
+        )
         self.assertFalse(
-            self.manifest_wrapper.is_pipeline_in_bundle("v2", "pipeline-d"))
+            self.manifest_wrapper.is_pipeline_in_bundle("v2", "pipeline-d")
+        )
 
         # Test for v1
         self.assertTrue(
-            self.manifest_wrapper.is_pipeline_in_bundle("v1", "pipeline-b"))
+            self.manifest_wrapper.is_pipeline_in_bundle("v1", "pipeline-b")
+        )
 
         # Test for non-existent version
         self.assertFalse(
-            self.manifest_wrapper.is_pipeline_in_bundle("v3", "pipeline-a"))
+            self.manifest_wrapper.is_pipeline_in_bundle("v3", "pipeline-a")
+        )
 
     def test_get_deployment_details(self):
         """Tests get_deployment_details, ensuring it returns details from the latest version entry."""
         details = self.manifest_wrapper.get_deployment_details("v2")
         self.assertIsInstance(details, VersionDeploymentInfo)
-        self.assertEqual(details.origination,
-                         DeploymentOrigination.LOCAL_DEPLOY)
+        self.assertEqual(
+            details.origination, DeploymentOrigination.LOCAL_DEPLOY
+        )
         self.assertIsNone(details.git_repo)
         self.assertIsNone(details.git_branch)
         self.assertIsNone(details.commit_sha)
@@ -150,12 +157,12 @@ class TestManifest(unittest.TestCase):
     def test_get_deployment_details_no_deployment_details_in_metadata(self):
         """Tests get_deployment_details when metadata is missing deployment details."""
         manifest_dict = {
-            "versions_history": [{
-                "version_id": "v1",
-                "metadata": {
-                    "origination": "GIT_CI_CD"
-                },
-            }]
+            "versions_history": [
+                {
+                    "version_id": "v1",
+                    "metadata": {"origination": "GIT_CI_CD"},
+                }
+            ]
         }
         manifest_wrapper = Manifest.from_dict(manifest_dict)
         details = manifest_wrapper.get_deployment_details("v1")
@@ -167,18 +174,19 @@ class TestManifest(unittest.TestCase):
         """Tests the private _get_latest_version_history_entry method."""
         # Testing private methods is sometimes necessary for complex internal logic.
         latest_v2 = self.manifest_wrapper._get_latest_version_history_entry(
-            "v2")
+            "v2"
+        )
         self.assertIsNotNone(latest_v2)
         self.assertEqual(latest_v2.timestamp, "2026-01-02T00:00:00Z")
-        self.assertEqual(latest_v2.metadata.origination,
-                         DeploymentOrigination.LOCAL_DEPLOY)
+        self.assertEqual(
+            latest_v2.metadata.origination, DeploymentOrigination.LOCAL_DEPLOY
+        )
 
     def test_no_versions_history(self):
         """Tests behavior when the manifest has no versions_history."""
-        manifest_wrapper = Manifest.from_dict({
-            "bundle": "b",
-            "default_version": "v1"
-        })
+        manifest_wrapper = Manifest.from_dict(
+            {"bundle": "b", "default_version": "v1"}
+        )
         self.assertIsNone(manifest_wrapper.get_deployment_details("v1"))
         self.assertFalse(manifest_wrapper.is_pipeline_in_bundle("v1", "p1"))
 
