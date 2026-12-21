@@ -36,7 +36,8 @@ workflows on Google Cloud. It is designed to:
   (`airflow`) is the only supported runner.
 - **Defaults**: Common configurations shared across actions (e.g., GCP Project,
   Region).
-- **Triggers**: Define how the pipeline is started (e.g., on a schedule).
+- **Triggers**: Define how the pipeline is started (e.g., on a schedule or when
+  a Pub/Sub message arrives).
 - **Actions**: The individual tasks in the pipeline. Actions can depend on other
   actions, forming a Directed Acyclic Graph (DAG).
 - **Engines**: The compute resources where actions are executed (e.g., BigQuery,
@@ -84,7 +85,8 @@ This is the entry point for a pipeline definition.
 A pipeline can be triggered by external events or schedules.
 
 - **`Trigger`**: A wrapper message using `oneof` to support different trigger
-  types. Currently supports `ScheduleTrigger`.
+  types: `ScheduleTrigger` (`schedule`) and `EventTrigger` (`event_trigger`,
+  `eventTrigger` in YAML).
 - **`ScheduleTrigger`**:
   - **Supported on**: `airflow >= 2.9`
   - `interval` (string, **Required**): Cron expression defining the schedule.
@@ -97,6 +99,52 @@ A pipeline can be triggered by external events or schedules.
   - `catchup` (bool): If true, backfills missed runs. Default is `false`.
   - `timezone` (string): IANA Timezone (e.g., `America/New_York`). Defaults to
     `UTC`.
+- **`EventTrigger`**: Starts the pipeline when an event arrives. Pub/Sub is
+  currently the only supported event source.
+  - **Supported on**: `airflow >= 3.0`
+  - `events` (`repeated Event`, **Required**): Events that start the pipeline.
+    Exactly one event is supported.
+  - `parameters` (`map<string, string>`): Maps a pipeline parameter name to a
+    `${ ... }` CEL expression evaluated against the triggering event (see
+    Section 7.3). Each key must be declared under the top-level `parameters`
+    and match `^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`.
+  - An `EventTrigger` must be the only trigger of the pipeline: combining it
+    with a `ScheduleTrigger` or with another `EventTrigger` is not yet
+    supported.
+- **`Event`**:
+  - `name` (string, **Required**): Name used to reference the event in CEL
+    (`events.<name>`). Must match `^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`.
+  - `source` (`EventSource`, **Required**, `oneof`):
+    - `pubsub` (`PubSubTrigger`): Pulls messages from a Pub/Sub subscription.
+- **`PubSubTrigger`**:
+  - `subscription` (string, **Required**): Name of the Pub/Sub subscription
+    (not the full resource path).
+  - `project_id` (string): Project of the subscription. Defaults to
+    `defaults.project_id`. Triggers do not resolve `${ ... }` expressions: when
+    `defaults.project_id` is an expression, set `project_id` here to a literal
+    value, otherwise validation fails.
+  - `max_messages` (int32): Maximum number of messages pulled at once (must be
+    >= 0; `0` or unset means `1`). With a value greater than `1`, only the last
+    message of each pull is exposed to the pipeline; the others are
+    acknowledged and not processed.
+  - `poke_interval` (string): Time between two pulls, as a duration greater
+    than zero (e.g., `30s`, `PT1M`). Defaults to `10s`.
+  - `impersonation_chain` (`repeated string`): Service accounts to impersonate
+    when pulling.
+  - Messages are pulled with the `google_cloud_default` Airflow connection.
+    Each message is acknowledged as soon as it is pulled, before the pipeline
+    runs, which removes it from the subscription: a failed run does not make
+    Pub/Sub redeliver the message. This cannot be changed.
+  - **Prerequisites**:
+    - The subscription must already exist and be a pull subscription; it is
+      not created automatically.
+    - The service account that pulls (the one of the `google_cloud_default`
+      connection, or the impersonated one) needs `roles/pubsub.subscriber` on
+      the subscription. With `impersonation_chain`, the impersonating account
+      also needs `roles/iam.serviceAccountTokenCreator` on the impersonated
+      one.
+    - At least one Airflow triggerer must be running: it is the component
+      that pulls the messages.
 
 ### 3.4. Notifications
 
@@ -625,13 +673,17 @@ prefer bracket indexing (`["..."]`) over `.` for map/action lookups:
 
 - **`parameters["<name>"]`**: Pipeline parameters declared under `parameters:`
   (`string`, `number`, `boolean`, `array` of primitives), resolved in precedence
-  order: `default` < Airflow `params` < asset events < `dag_run.conf`.
+  order: `default` < Airflow `params` < asset events < `dag_run.conf` <
+  `event_trigger.parameters` (see Section 7.3).
 - **`run`**: Execution metadata (`run["id"]` / `run.id`, UTC ISO 8601
   `run["trigger_time"]` / `run.trigger_time`, and `YYYY-MM-DD`
   `run["trigger_date"]` / `run.trigger_date`).
 - **`outputs["<action_name>"]`**: Harvested upstream output envelope containing
   `.value` and `.metadata` (`map<string, dyn>`; requires `<action_name>` in
   `depends_on`).
+
+A fourth namespace, `events`, is available only inside
+`event_trigger.parameters` (see Section 7.3).
 
 ### 7.1. Harvested Task Output Schema (`outputs["<action_name>"]`)
 
@@ -663,3 +715,54 @@ prefer bracket indexing (`["..."]`) over `.` for map/action lookups:
 to `false`. Downstream `trigger_rule: all_done` actions can guard against
 skipped or failed upstreams with `has(outputs["<action_name>"].value)`. See
 [pipeline-cross-task-data-sharing.yml](../examples/pipeline-cross-task-data-sharing.yml).
+
+### 7.3. Event Trigger Parameters (`events["<event_name>"]`)
+
+`event_trigger.parameters` allows setting pipeline parameters from the Pub/Sub
+message that started the run. Each entry maps the name of a parameter
+declared under the top-level `parameters` to a `${ ... }` CEL expression that
+reads the message through the `events` namespace. Actions then use the value
+as `parameters["<name>"]`.
+
+| Field | CEL Type | Description |
+| :--- | :--- | :--- |
+| `events.<event_name>.data` | `string` | Message body as text. A body that is not readable UTF-8 text (for example binary data) stays base64-encoded. |
+| `events.<event_name>.json` | `dyn` | Message body parsed as JSON. Present only when the body is valid JSON other than `null`. |
+| `events.<event_name>.attributes` | `map<string, string>` | Message attributes (an empty map when the message has none). Read an attribute by key (`attributes.<key>` or `attributes["<key>"]`) and guard optional keys with `has(...)`. Operations on the whole map, such as `"<key>" in events.<event_name>.attributes` or `size(...)`, fail validation. |
+| `events.<event_name>.message_id` | `string` | Pub/Sub message ID. |
+| `events.<event_name>.publish_time` | `string` | Publish time as an RFC 3339 UTC timestamp (e.g., `2026-01-01T00:00:00Z`). |
+| `events.<event_name>.ordering_key` | `string` | Ordering key (empty string if none). |
+
+- **Scope**: `events` can only be referenced in `event_trigger.parameters`,
+  and those expressions cannot reference `parameters`, `run`, or `outputs`.
+  Referencing `events` anywhere else (action fields, `run_if`, `defaults`,
+  notifications) fails validation; pass event data to actions through pipeline
+  parameters.
+- **Expression form**: Each value must be a single `${ ... }` expression and
+  can only reference an event declared under `events`.
+- **Optional fields**: Reading an attribute or a JSON key that the message does
+  not have fails the task. Guard optional fields with `has(...)`. If the
+  message body may not be JSON, guard both levels:
+  `has(events.<event_name>.json) && has(events.<event_name>.json.<key>)`.
+- **Types**: Attribute values are always strings; use CEL conversions such as
+  `int(...)`, `double(...)` or `bool(...)` to fill a `number` or `boolean`
+  parameter. A value that does not match the declared type of its parameter
+  fails the task. Parameters only accept a `string`, a `number`, a `boolean`
+  or an `array` of primitives: a whole JSON object
+  (`events.<event_name>.json`) or a JSON `null` value fails the task, even
+  when `has(...)` is `true` for that key.
+- **Precedence**: When a message started the run, these values override every
+  other parameter source. On other runs (for example a manual run), the
+  expressions are not evaluated and the other sources apply.
+- **Declaration**: Each key must be declared under the top-level `parameters`
+  (see Section 3.1) with a `type` and a `default`; a key that is not declared
+  there fails validation. The `default` applies when no message started the
+  run and no other source sets the parameter.
+- **Several messages**: A run exposes a single message. When more than one
+  message is pulled at once (`max_messages` greater than 1), all of them are
+  acknowledged and only the last message of the batch is exposed; the others
+  are not processed. The last message of a batch is not necessarily the most
+  recently published one. When several pulls start the same run, only the
+  latest pull is used.
+- **Examples**:
+  - [pipeline-pubsub-event-trigger.yml](../examples/pipeline-pubsub-event-trigger.yml)

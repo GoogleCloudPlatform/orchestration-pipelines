@@ -68,9 +68,20 @@ constraints, and temporary limitations of `orchestration-pipelines`.
   specifications, these unquoted words are implicitly evaluated as boolean
   `false`/`true` rather than strings. If you must use them as strings, they must
   be wrapped in explicit quotes (e.g. `'n'` or `"y"`).
-- **Event-driven scheduling** The library currently do not support enabling
-  pipeline to be triggered based on anything else than a schedule and manual
-  trigger.
+- **Event Triggers (`event_trigger`):** Require Airflow 3.0+ and are not
+  supported on Airflow 2.x. Pub/Sub is currently the only event source. An
+  event trigger supports a single event and must be the only trigger of the
+  pipeline (combining it with a `schedule` trigger or with another event
+  trigger is not yet supported). The fields of the Pub/Sub source do not accept
+  `${ ... }` expressions, and messages are always pulled with the
+  `google_cloud_default` connection. Messages are acknowledged as soon as they
+  are pulled, so Pub/Sub does not redeliver the message of a failed run. One
+  message does not always mean one run, even with `max_messages: 1`: a run
+  exposes a single message through `events`. When several messages are pulled
+  at once, or when several pulls happen before Airflow starts the run, all the
+  messages are acknowledged and only the last one is exposed: the others are
+  not processed, and the last one is not necessarily the most recently
+  published.
 - **Exponential Backoff Retry Strategy:** Setting `multiplier` or
   `randomize_jitter` requires Airflow 3.3+ (`BackoffRetryPolicy`). Airflow
   versions earlier than 3.3 (both Airflow 2.x and Airflow 3.0–3.2) ignore custom

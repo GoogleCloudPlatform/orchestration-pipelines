@@ -1141,6 +1141,14 @@ def test_generate_and_execute_cross_task_cel_and_run_if_pipeline(
             "pipeline-trigger-another-orchestration-pipeline",
             {"trigger_another_pipeline"},
         ),
+        pytest.param(
+            "examples/pipeline-pubsub-event-trigger.yml",
+            "pipeline-pubsub-event-trigger",
+            {"load_order"},
+            marks=pytest.mark.skipif(
+                IS_AIRFLOW_2, reason="Event triggers require Airflow 3"
+            ),
+        ),
     ],
 )
 def test_validate_and_generate_cross_task_examples(
