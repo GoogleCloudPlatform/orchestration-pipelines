@@ -34,7 +34,11 @@ class TestBundleVersionManipulation(unittest.TestCase):
     @patch(
         "orchestration_pipelines_lib.dag_generator.core.get_actively_running_versions"
     )
-    def test_get_versions_to_parse(self, mock_get_actively_running_versions, mock_get_previous_default_versions):
+    def test_get_versions_to_parse(
+        self,
+        mock_get_actively_running_versions,
+        mock_get_previous_default_versions,
+    ):
         """Tests that default and actively running versions are unioned correctly."""
         # Setup mock Manifest
         mock_manifest = MagicMock(spec=Manifest)
@@ -46,8 +50,9 @@ class TestBundleVersionManipulation(unittest.TestCase):
         # Expected union of default version + active versions
         expected_versions = {"v1.0.0", "v1.1.0", "v2.0.0"}
 
-        result = versions_utils.get_versions_to_parse(self.pipeline_id,
-                                                      mock_manifest)
+        result = versions_utils.get_versions_to_parse(
+            self.pipeline_id, mock_manifest
+        )
 
         self.assertEqual(result, expected_versions)
 

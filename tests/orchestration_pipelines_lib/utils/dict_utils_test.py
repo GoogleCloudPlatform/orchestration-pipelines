@@ -29,10 +29,12 @@ class DictUtilsTest(unittest.TestCase):
         """Test conversion of a string to snake_case."""
         self.assertEqual(dict_utils.to_snake_case("camelCase"), "camel_case")
         self.assertEqual(dict_utils.to_snake_case("PascalCase"), "pascal_case")
-        self.assertEqual(dict_utils.to_snake_case("already_snake"),
-                         "already_snake")
-        self.assertEqual(dict_utils.to_snake_case("HTTPRequest"),
-                         "http_request")
+        self.assertEqual(
+            dict_utils.to_snake_case("already_snake"), "already_snake"
+        )
+        self.assertEqual(
+            dict_utils.to_snake_case("HTTPRequest"), "http_request"
+        )
         self.assertEqual(dict_utils.to_snake_case("simple"), "simple")
         self.assertEqual(dict_utils.to_snake_case(""), "")
 
@@ -43,9 +45,7 @@ class DictUtilsTest(unittest.TestCase):
 
         expected_dict = {
             "camelCaseKey": "value",
-            "anotherKey": {
-                "nestedKey": 1.0
-            },
+            "anotherKey": {"nestedKey": 1.0},
         }
 
         self.assertEqual(dict_utils.struct_to_dict(s), expected_dict)
@@ -68,15 +68,17 @@ class DictUtilsTest(unittest.TestCase):
     def test_normalize_struct_and_to_dict_with_map_field(self):
         """Test that keys in a map field are not converted to snake_case."""
         s = struct_pb2.Struct()
-        s.update({
-            "gceClusterConfig": {
-                "metadata": {
-                    "myCamelCaseKey": "value1",
-                    "another-key-with-hyphens": "value2",
-                },
-                "zoneUri": "some-zone",  # A regular field to check conversion
+        s.update(
+            {
+                "gceClusterConfig": {
+                    "metadata": {
+                        "myCamelCaseKey": "value1",
+                        "another-key-with-hyphens": "value2",
+                    },
+                    "zoneUri": "some-zone",  # A regular field to check conversion
+                }
             }
-        })
+        )
 
         expected_dict = {
             "gce_cluster_config": {
@@ -95,12 +97,12 @@ class DictUtilsTest(unittest.TestCase):
     def test_normalize_struct_with_unknown_field(self):
         """Test that an unknown field in the struct raises a ParseError."""
         s = struct_pb2.Struct()
-        s.update({
-            "gceClusterConfig": {
-                "zoneUri": "some-zone"
-            },
-            "unknownField": "should-fail",
-        })
+        s.update(
+            {
+                "gceClusterConfig": {"zoneUri": "some-zone"},
+                "unknownField": "should-fail",
+            }
+        )
 
         with self.assertRaises(ParseError):
             dict_utils.normalize_struct(s, ClusterConfig)
@@ -145,7 +147,9 @@ class DictUtilsTest(unittest.TestCase):
             dict_utils.set_proto_path(py_msg, "trigger_rule", 1)
 
         dbt_msg = orchestration_pipeline_pb2.DbtFrameworkSpec(
-            invocations=[orchestration_pipeline_pb2.DbtInvocation(command="run")]
+            invocations=[
+                orchestration_pipeline_pb2.DbtInvocation(command="run")
+            ]
         )
         with self.assertRaisesRegex(TypeError, "requires a subfield path"):
             dict_utils.set_proto_path(dbt_msg, "invocations[0]", "bad")

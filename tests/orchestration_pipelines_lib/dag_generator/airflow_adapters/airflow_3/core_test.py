@@ -392,9 +392,7 @@ def test_set_additional_notes_handles_empty_notes(
     )
 
 
-def test_get_task_instances_returns_list(
-    mock_dag_run, mock_task_instance_api
-):
+def test_get_task_instances_returns_list(mock_dag_run, mock_task_instance_api):
     """Tests that _get_task_instances returns the list of task instances."""
     expected_instances_list = [
         MagicMock(task_id="task_1"),

@@ -873,7 +873,10 @@ def test_generate_vertex_ai_custom_job_pipeline() -> None:
     assert custom_job_task.execution_timeout == timedelta(hours=2)
     assert custom_job_task.custom_job == expected_custom_job
 
-@patch("orchestration_pipelines_lib.utils.pipeline_repository.PipelineRepository.get_manifest")
+
+@patch(
+    "orchestration_pipelines_lib.utils.pipeline_repository.PipelineRepository.get_manifest"
+)
 @patch("orchestration_pipelines_lib.utils.versions_utils.get_versions_to_parse")
 def test_generate_dag_worker_path(
     mock_get_manifest: MagicMock, mock_get_versions: MagicMock
@@ -882,7 +885,9 @@ def test_generate_dag_worker_path(
     without reading manifest or querying DB.
     """
     pipeline_id = "python-script-pipeline"
-    expected_dag_id = f"{_TEST_BUNDLE_ID}__v__{_TEST_DEFAULT_VERSION_ID}__{pipeline_id}"
+    expected_dag_id = (
+        f"{_TEST_BUNDLE_ID}__v__{_TEST_DEFAULT_VERSION_ID}__{pipeline_id}"
+    )
     dags_folder = os.path.join(
         _get_data_root_path(),
         _TEST_BUNDLE_ID,
@@ -891,8 +896,10 @@ def test_generate_dag_worker_path(
     )
     globals_dict = {}
 
-    with patch.dict(os.environ, {"DAGS_FOLDER": dags_folder,
-                                 "AIRFLOW_CTX_DAG_ID": expected_dag_id}):
+    with patch.dict(
+        os.environ,
+        {"DAGS_FOLDER": dags_folder, "AIRFLOW_CTX_DAG_ID": expected_dag_id},
+    ):
         api.generate_dags(
             _get_data_root_path(),
             _TEST_BUNDLE_ID,
@@ -915,12 +922,12 @@ def test_generate_dags_retries_on_manifest_read_failure(
     )
 
     pipeline_id = "sql-on-dataproc-serverless"
-    real_manifest = PipelineRepository(_get_data_root_path()).get_manifest(_TEST_BUNDLE_ID)
+    real_manifest = PipelineRepository(_get_data_root_path()).get_manifest(
+        _TEST_BUNDLE_ID
+    )
     globals_dict = {}
 
-    with patch.object(
-        PipelineRepository, "get_manifest"
-    ) as mock_get_manifest:
+    with patch.object(PipelineRepository, "get_manifest") as mock_get_manifest:
         mock_get_manifest.side_effect = [
             OSError(116, "Stale file handle"),
             OSError(116, "Stale file handle"),
@@ -1064,7 +1071,10 @@ def test_generate_and_execute_cross_task_cel_and_run_if_pipeline(
         return resolved_kwargs, task.execute(ctx)
 
     _, xcoms["step1"] = _run_task("step1")
-    assert xcoms["step1"] == {"value": {"rows": 24, "env": "staging"}, "metadata": {}}
+    assert xcoms["step1"] == {
+        "value": {"rows": 24, "env": "staging"},
+        "metadata": {},
+    }
 
     t2_kwargs, out2 = _run_task("step2")
     assert t2_kwargs == {"rows": 24, "env": "staging"}
@@ -1287,7 +1297,10 @@ def test_generate_dbt_isolated_pipeline(monkeypatch) -> None:
     )
     assert dbt_task.namespace == "composer-user-workloads"
     assert dbt_task.container_resources is not None
-    assert dbt_task.container_resources.requests == {"cpu": "1", "memory": "2Gi"}
+    assert dbt_task.container_resources.requests == {
+        "cpu": "1",
+        "memory": "2Gi",
+    }
     assert dbt_task.container_resources.limits == {"cpu": "1", "memory": "2Gi"}
     assert dbt_task.cmds == ["python3", "-c"]
 

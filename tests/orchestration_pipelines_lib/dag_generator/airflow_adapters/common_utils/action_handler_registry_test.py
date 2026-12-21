@@ -31,6 +31,7 @@ def _assert_partial(handler: object, func: object, arg: object) -> None:
     assert handler.func is func
     assert handler.args == (arg,)
 
+
 @pytest.fixture(scope="module")
 def adapters():
     def get_python_op() -> type:
@@ -58,9 +59,11 @@ def adapters():
 
     return adapter_imports
 
+
 @pytest.fixture(scope="module")
 def handlers(adapters):
     return registry.get_action_handlers(adapters)
+
 
 @pytest.mark.parametrize(
     ("action_model", "expected_handler", "adapter_attr"),
@@ -115,9 +118,11 @@ def handlers(adapters):
             task_utils.create_airflow_task,
             None,
         ),
-    ]
+    ],
 )
-def test_get_action_handlers(action_model, expected_handler, adapter_attr, handlers, adapters):
+def test_get_action_handlers(
+    action_model, expected_handler, adapter_attr, handlers, adapters
+):
     """Tests that the static action handler mapping resolves correctly."""
     if adapter_attr is not None:
         _assert_partial(
@@ -127,6 +132,7 @@ def test_get_action_handlers(action_model, expected_handler, adapter_attr, handl
         )
     else:
         assert handlers[action_model] is expected_handler
+
 
 def test_handlers_numbers(handlers):
     """Test check if the number of handlers is correct."""

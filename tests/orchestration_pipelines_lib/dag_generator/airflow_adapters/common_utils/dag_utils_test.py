@@ -1292,7 +1292,10 @@ def test_build_dag_kwargs_dynamic_notification_emails_and_type_check(
     assert len(sent) == 3
 
     fail_cb(
-        {"dag_run": types.SimpleNamespace(conf={"recipients": []}), "params": {}}
+        {
+            "dag_run": types.SimpleNamespace(conf={"recipients": []}),
+            "params": {},
+        }
     )
     assert len(sent) == 3
 

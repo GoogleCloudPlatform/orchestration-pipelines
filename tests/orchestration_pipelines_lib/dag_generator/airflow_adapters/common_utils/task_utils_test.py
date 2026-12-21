@@ -547,7 +547,10 @@ def test_create_local_dataform_task_without_labels_and_params():
     from orchestration_pipelines_lib.utils import dataform_validator
 
     action = MagicMock(
-        labels=None, params=None, execution_timeout=None, trigger_rule="all_success"
+        labels=None,
+        params=None,
+        execution_timeout=None,
+        trigger_rule="all_success",
     )
     action.name = "my_dataform_action"
     dag = DAG(dag_id="test_dataform_dag", start_date=pendulum.today("UTC"))
@@ -587,13 +590,17 @@ def test_create_local_dataform_task_validates_gcs_path():
         "gs://bkt/a/*",
         "gs://bkt/a/../b",
     ):
-        with pytest.raises(RuntimeError, match="Invalid local Dataform GCS_BUCKET_PATH"):
+        with pytest.raises(
+            RuntimeError, match="Invalid local Dataform GCS_BUCKET_PATH"
+        ):
             create_local_dataform_task(action, MagicMock(), bad_path, dag)
 
     jinja_path = "gs://example-bucket/{{ dag_run.conf.workspace }}"
     task = create_local_dataform_task(action, MagicMock(), jinja_path, dag)
     assert task.env_vars[0].value == jinja_path
-    with pytest.raises(ValueError, match="Invalid local Dataform GCS_BUCKET_PATH"):
+    with pytest.raises(
+        ValueError, match="Invalid local Dataform GCS_BUCKET_PATH"
+    ):
         task.pre_execute({})
 
 
@@ -1794,7 +1801,9 @@ def test_create_kubernetes_dbt_task_with_openlineage_and_knowledge_catalog(
     assert env_vars["OPENLINEAGE_NAMESPACE"] == "analytics-dbt"
     assert env_vars["OPENLINEAGE_DBT_LOGGING"] == "WARNING"
     assert env_vars["OPENLINEAGE__TRANSPORT__TYPE"] == "gcplineage"
-    assert env_vars["OPENLINEAGE__TRANSPORT__PROJECT_ID"] == "default-gcp-project"
+    assert (
+        env_vars["OPENLINEAGE__TRANSPORT__PROJECT_ID"] == "default-gcp-project"
+    )
     assert env_vars["OPENLINEAGE__TRANSPORT__LOCATION"] == "europe-west1"
     assert task.arguments[1:3] == ["dbt-ol", "build"]
 
@@ -1836,14 +1845,18 @@ def test_create_kubernetes_dbt_task_validation_errors(
         dbt_k8s_action_minimal,
         source=DbtLocalExecutionModel(path="/local/dbt"),
     )
-    with pytest.raises(RuntimeError, match="Expected DbtIsolatedExecutionModel"):
+    with pytest.raises(
+        RuntimeError, match="Expected DbtIsolatedExecutionModel"
+    ):
         create_kubernetes_dbt_task(action, pipeline, dag=sample_dag)
 
     bad_lineage = replace(
         dbt_k8s_action_minimal,
         lineage=DbtLineageModel(enabled=True, transport_type="http"),
     )
-    with pytest.raises(RuntimeError, match="OpenLineage 'http' transport requires 'url'"):
+    with pytest.raises(
+        RuntimeError, match="OpenLineage 'http' transport requires 'url'"
+    ):
         create_kubernetes_dbt_task(bad_lineage, pipeline, dag=sample_dag)
 
 
@@ -1857,7 +1870,7 @@ def test_kubernetes_dbt_runner_jinja_single_quotes_metachars_and_readonly_cwd(
     """Tests Jinja single quotes, shell/JSON metacharacters, and read-only WORKDIR."""
     monkeypatch.delenv("GCS_BUCKET", raising=False)
     marker = tmp_path / "pwned"
-    tricky_param = f"O'Reilly \"Bob\" \\; touch {marker} && $(id)"
+    tricky_param = f'O\'Reilly "Bob" \\; touch {marker} && $(id)'
     tricky_var = f"`touch {marker}` | $HOME"
     tricky_arg = f'admin", "injected": true\n\\; touch {marker}'
     action = replace(
@@ -3163,7 +3176,9 @@ def ephemeral_sql_action() -> DataprocOperatorActionModel:
         name="ephemeral_sql",
         type="sql",
         region="us-central1",
-        engine=EngineModel(engine_type="dataproc-gce", cluster_mode="ephemeral"),
+        engine=EngineModel(
+            engine_type="dataproc-gce", cluster_mode="ephemeral"
+        ),
         deps_bucket="my-deps-bucket",
         params={"p1": "v1"},
         query=None,
@@ -3789,12 +3804,17 @@ def test_create_airflow_task_standard_operators(
     assert task.execution_timeout is not None
 
     for param_name, param_value in params.items():
-        assert hasattr(task, param_name), f"Task missing parameter: {param_name}"
+        assert hasattr(task, param_name), (
+            f"Task missing parameter: {param_name}"
+        )
         assert getattr(task, param_name) == param_value
 
 
 def test_create_airflow_task_with_retry_policy(sample_dag, pipeline):
-    from orchestration_pipelines_lib.internal_models.actions import RetryPolicyModel, FixedDelayStrategyModel
+    from orchestration_pipelines_lib.internal_models.actions import (
+        RetryPolicyModel,
+        FixedDelayStrategyModel,
+    )
 
     action = AirflowActionModel(
         name="test_retry_task",
@@ -3804,7 +3824,10 @@ def test_create_airflow_task_with_retry_policy(sample_dag, pipeline):
         trigger_rule="all_done",
         execution_timeout=None,
         depends_on=[],
-        retry_policy=RetryPolicyModel(max_retries=5, fixed_delay=FixedDelayStrategyModel(retry_delay="60s")),
+        retry_policy=RetryPolicyModel(
+            max_retries=5,
+            fixed_delay=FixedDelayStrategyModel(retry_delay="60s"),
+        ),
     )
 
     task = create_airflow_task(action, pipeline, sample_dag)
@@ -4036,7 +4059,10 @@ def test_create_ai_task_vertex_create_and_run_custom_job_minimal(
 
 
 def test_create_vertex_custom_job_task_raises_runtime_error_on_exception(
-    vertex_custom_job_action, vertex_batch_inference_action, pipeline, sample_dag
+    vertex_custom_job_action,
+    vertex_batch_inference_action,
+    pipeline,
+    sample_dag,
 ):
     """Tests _create_vertex_custom_job_task wraps errors in RuntimeError."""
     action = replace(
@@ -4129,15 +4155,14 @@ def test_python_script_task_user_task_kwarg_does_not_shadow_ti_task(
     cloned = replace(
         base_act,
         config=PythonScriptConfigurationModel(
-            python_callable="run", op_kwargs={"task": "etl", "ti": "usr_ti", "dyn": 7}
+            python_callable="run",
+            op_kwargs={"task": "etl", "ti": "usr_ti", "dyn": 7},
         ),
     )
     live_task = MagicMock(_op_action_model=cloned)
     fallback_ti = MagicMock(task=live_task)
     assert (
-        op.python_callable(
-            task="etl", ti=fallback_ti, dyn=7, extra="ignored"
-        )
+        op.python_callable(task="etl", ti=fallback_ti, dyn=7, extra="ignored")
         == f"etl:{fallback_ti}:7"
     )
     try:
@@ -4148,9 +4173,7 @@ def test_python_script_task_user_task_kwarg_does_not_shadow_ti_task(
         ctx_mod, "get_current_context", return_value={"task": live_task}
     ):
         assert (
-            op.python_callable(
-                task="etl", ti="usr_ti", dyn=7, extra="ignored"
-            )
+            op.python_callable(task="etl", ti="usr_ti", dyn=7, extra="ignored")
             == "etl:usr_ti:7"
         )
 

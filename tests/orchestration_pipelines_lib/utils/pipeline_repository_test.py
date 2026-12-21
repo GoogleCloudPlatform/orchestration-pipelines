@@ -17,7 +17,9 @@
 import unittest
 from unittest.mock import MagicMock, patch
 
-from orchestration_pipelines_lib.utils.pipeline_repository import PipelineRepository
+from orchestration_pipelines_lib.utils.pipeline_repository import (
+    PipelineRepository,
+)
 from orchestration_pipelines_lib.utils.file_manager import FileManager
 
 
@@ -78,7 +80,9 @@ class TestPipelineRepository(unittest.TestCase):
 
         self.assertEqual(resolved, base_path)
 
-    @patch("orchestration_pipelines_models.manifest.manifest.Manifest.from_dict")
+    @patch(
+        "orchestration_pipelines_models.manifest.manifest.Manifest.from_dict"
+    )
     @patch("orchestration_pipelines_lib.utils.path_utils.get_manifest_path")
     def test_get_manifest(self, mock_get_manifest_path, mock_from_dict):
         """Tests get_manifest reads and parses manifest with fallback resolution."""
@@ -94,13 +98,19 @@ class TestPipelineRepository(unittest.TestCase):
 
         manifest = self.repository.get_manifest(bundle_id)
 
-        mock_get_manifest_path.assert_called_once_with(self.data_root, bundle_id)
+        mock_get_manifest_path.assert_called_once_with(
+            self.data_root, bundle_id
+        )
         self.mock_file_manager.read.assert_called_once_with(manifest_path)
         mock_from_dict.assert_called_once_with({"bundle": "my-bundle"})
         self.assertEqual(manifest, mock_manifest_instance)
 
-    @patch("orchestration_pipelines_models.orchestration_pipelines_model.OrchestrationPipelinesModel.build")
-    @patch("orchestration_pipelines_lib.utils.path_utils.resolve_versioned_path")
+    @patch(
+        "orchestration_pipelines_models.orchestration_pipelines_model.OrchestrationPipelinesModel.build"
+    )
+    @patch(
+        "orchestration_pipelines_lib.utils.path_utils.resolve_versioned_path"
+    )
     def test_get_versioned_pipeline(
         self, mock_resolve_versioned_path, mock_build
     ):
@@ -128,11 +138,15 @@ class TestPipelineRepository(unittest.TestCase):
         mock_build.assert_called_once_with({"pipeline_id": "my-pipeline"})
         self.assertEqual(result, mock_parsed_model)
 
-    @patch("orchestration_pipelines_models.orchestration_pipelines_model.OrchestrationPipelinesModel.build")
+    @patch(
+        "orchestration_pipelines_models.orchestration_pipelines_model.OrchestrationPipelinesModel.build"
+    )
     def test_get_pipeline(self, mock_build):
         """Tests get_pipeline directly reads the pipeline file without fallback."""
         pipeline_path = "/custom/path/pipeline.yml"
-        self.mock_file_manager.read.return_value = "pipeline_id: custom-pipeline"
+        self.mock_file_manager.read.return_value = (
+            "pipeline_id: custom-pipeline"
+        )
 
         mock_parsed_model = MagicMock()
         mock_build.return_value = mock_parsed_model

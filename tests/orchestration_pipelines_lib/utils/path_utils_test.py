@@ -13,6 +13,7 @@
 # limitations under the License.
 #
 """Unit tests for the path_utils module."""
+
 import unittest
 
 from orchestration_pipelines_lib.utils import path_utils
@@ -30,16 +31,17 @@ class TestPathUtils(unittest.TestCase):
     def test_get_manifest_path(self):
         """Tests that the manifest path is constructed correctly."""
         expected_path = "/data/my_test_dag/manifest.yml"
-        actual_path = path_utils.get_manifest_path(self.local_data_root,
-                                                   self.dag_id)
+        actual_path = path_utils.get_manifest_path(
+            self.local_data_root, self.dag_id
+        )
         self.assertEqual(actual_path, expected_path)
 
     def test_get_version_path(self):
         """Tests that the version-specific path is constructed correctly."""
         expected_path = "/data/my_test_dag/versions/v1.2.3"
-        actual_path = path_utils.get_version_path(self.local_data_root,
-                                                  self.dag_id,
-                                                  self.dag_version)
+        actual_path = path_utils.get_version_path(
+            self.local_data_root, self.dag_id, self.dag_version
+        )
         self.assertEqual(actual_path, expected_path)
 
     def test_resolve_local_path(self):

@@ -590,7 +590,9 @@ def test_build_knowledge_catalog_cmd_all_options():
 
 
 @patch("orchestration_pipelines_lib.scripts.dbt_wrapper.subprocess.run")
-def test_ingest_metadata_skips_when_manifest_missing(mock_run, tmp_path, caplog):
+def test_ingest_metadata_skips_when_manifest_missing(
+    mock_run, tmp_path, caplog
+):
     """Tests ingestion skips cleanly when manifest.json was not produced."""
     from orchestration_pipelines_lib.scripts.dbt_wrapper import (
         _ingest_metadata_to_knowledge_catalog,

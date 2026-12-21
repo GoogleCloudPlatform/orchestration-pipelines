@@ -894,8 +894,12 @@ def test_build_k8s_container_resources(resources, expected):
 def test_dbt_kpo_openlineage_non_lineage_commands_use_plain_dbt():
     """Tests non-lineage dbt commands use plain dbt when OpenLineage is enabled."""
     action = DBTActionModel(
-        name="dbt_kpo_ol", depends_on=[], execution_timeout=None,
-        trigger_rule="all_success", type="dbt_pipeline", engine="dbt",
+        name="dbt_kpo_ol",
+        depends_on=[],
+        execution_timeout=None,
+        trigger_rule="all_success",
+        type="dbt_pipeline",
+        engine="dbt",
         execution_mode="isolated",
         source=DbtIsolatedExecutionModel(
             project_directory_path="gs://bkt/dbt_proj/",
@@ -903,8 +907,16 @@ def test_dbt_kpo_openlineage_non_lineage_commands_use_plain_dbt():
         ),
         lineage=DbtLineageModel(enabled=True, namespace="ol-ns"),
         invocations=[
-            DbtInvocationModel(command=cmd, macro="m" if cmd == "run-operation" else None)
-            for cmd in ("deps", "compile", "run-operation", "build", "freshness")
+            DbtInvocationModel(
+                command=cmd, macro="m" if cmd == "run-operation" else None
+            )
+            for cmd in (
+                "deps",
+                "compile",
+                "run-operation",
+                "build",
+                "freshness",
+            )
         ],
     )
     ol_env, ol_args = runtime_kwargs.build_dbt_kpo_env_and_args(action)
@@ -931,8 +943,10 @@ def test_dbt_kpo_openlineage_non_lineage_commands_use_plain_dbt():
         ),
         (
             {
-                "enabled": True, "namespace": "custom-ns",
-                "transport_type": "gcplineage", "project_id": "ovr-proj",
+                "enabled": True,
+                "namespace": "custom-ns",
+                "transport_type": "gcplineage",
+                "project_id": "ovr-proj",
                 "location": "asia-northeast1",
             },
             {
@@ -944,8 +958,10 @@ def test_dbt_kpo_openlineage_non_lineage_commands_use_plain_dbt():
         ),
         (
             {
-                "enabled": True, "transport_type": "http",
-                "url": "https://marquez.example.com", "endpoint": "api/v1/lineage",
+                "enabled": True,
+                "transport_type": "http",
+                "url": "https://marquez.example.com",
+                "endpoint": "api/v1/lineage",
             },
             {
                 "OPENLINEAGE_NAMESPACE": "pipe-ns",
@@ -955,18 +971,36 @@ def test_dbt_kpo_openlineage_non_lineage_commands_use_plain_dbt():
             },
         ),
         (
-            {"enabled": True, "namespace": "cfg-ns", "config_path": "/etc/ol.yml"},
-            {"OPENLINEAGE_NAMESPACE": "cfg-ns", "OPENLINEAGE_CONFIG": "/etc/ol.yml"},
+            {
+                "enabled": True,
+                "namespace": "cfg-ns",
+                "config_path": "/etc/ol.yml",
+            },
+            {
+                "OPENLINEAGE_NAMESPACE": "cfg-ns",
+                "OPENLINEAGE_CONFIG": "/etc/ol.yml",
+            },
         ),
     ],
-    ids=["none", "disabled", "gcp_defaults", "gcp_overrides", "http", "config_path"],
+    ids=[
+        "none",
+        "disabled",
+        "gcp_defaults",
+        "gcp_overrides",
+        "http",
+        "config_path",
+    ],
 )
 def test_build_dbt_kpo_lineage_env_vars_matrix(lineage_kwargs, expected_extra):
     """Tests OpenLineage env var mapping across transports, overrides, and disabled."""
     defaults = types.SimpleNamespace(
         cloudDefault=types.SimpleNamespace(project="def-proj", region="def-loc")
     )
-    lineage = DbtLineageModel(**lineage_kwargs) if lineage_kwargs is not None else None
+    lineage = (
+        DbtLineageModel(**lineage_kwargs)
+        if lineage_kwargs is not None
+        else None
+    )
     expected = (
         {"OPENLINEAGE_DBT_LOGGING": "WARNING", **expected_extra}
         if expected_extra is not None
@@ -995,7 +1029,8 @@ def test_build_dbt_kpo_lineage_env_vars_errors(transport_type, match):
     )
     with pytest.raises(ValueError, match=match):
         runtime_kwargs._build_dbt_kpo_lineage_env_vars(
-            DbtLineageModel(enabled=True, transport_type=transport_type), defaults
+            DbtLineageModel(enabled=True, transport_type=transport_type),
+            defaults,
         )
 
 

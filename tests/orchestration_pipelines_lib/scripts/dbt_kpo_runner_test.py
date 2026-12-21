@@ -49,7 +49,12 @@ def test_runner_source_contains_no_jinja_delimiters():
         (0, [2, 0], False, 0, 2),
         (0, [0, 0], True, 1, 0),
     ],
-    ids=["happy_path", "download_fail", "short_circuit_no_stale_upload", "upload_warn"],
+    ids=[
+        "happy_path",
+        "download_fail",
+        "short_circuit_no_stale_upload",
+        "upload_warn",
+    ],
 )
 def test_dbt_kpo_runner_run_lifecycle(
     download_rc, dbt_rcs, create_files, upload_rc, expected_rc, capsys
@@ -70,7 +75,9 @@ def test_dbt_kpo_runner_run_lifecycle(
                 assert not os.path.exists(os.path.join(cwd, "target"))
             if create_files:
                 (Path(cwd) / "target").mkdir(parents=True, exist_ok=True)
-                (Path(cwd) / "target/manifest.json").write_text("{}", encoding="utf-8")
+                (Path(cwd) / "target/manifest.json").write_text(
+                    "{}", encoding="utf-8"
+                )
                 (Path(cwd) / "logs").mkdir(parents=True, exist_ok=True)
                 (Path(cwd) / "logs/dbt.log").write_text("ok", encoding="utf-8")
             return subprocess.CompletedProcess(cmd, next(dbt_iter))
@@ -124,7 +131,10 @@ def test_dbt_kpo_runner_run_lifecycle(
             "gs://out/run1/",
         ]
         if upload_rc:
-            assert "Warning: Failed to sync dbt artifacts" in capsys.readouterr().err
+            assert (
+                "Warning: Failed to sync dbt artifacts"
+                in capsys.readouterr().err
+            )
 
 
 @pytest.mark.parametrize(
@@ -148,7 +158,9 @@ def test_dbt_kpo_runner_knowledge_catalog(
         if cmd[0] == "dbt":
             if create_manifest:
                 (Path(cwd) / "target").mkdir(parents=True, exist_ok=True)
-                (Path(cwd) / "target/manifest.json").write_text("{}", encoding="utf-8")
+                (Path(cwd) / "target/manifest.json").write_text(
+                    "{}", encoding="utf-8"
+                )
             return subprocess.CompletedProcess(cmd, dbt_rc)
         if cmd[:3] == ["gcloud", "dataplex", "dbt"]:
             return subprocess.CompletedProcess(cmd, kc_rc)
@@ -156,7 +168,9 @@ def test_dbt_kpo_runner_knowledge_catalog(
 
     environ = {
         "DBT_PROJECT_GCS_PATH": "gs://bkt/proj",
-        "DBT_KPO_PLAN": json.dumps([{"arg_count": 2, "extra_args_count": 0, "vars": {}}]),
+        "DBT_KPO_PLAN": json.dumps(
+            [{"arg_count": 2, "extra_args_count": 0, "vars": {}}]
+        ),
         "DBT_KC_PROJECT_ID": "kc-proj",
         "DBT_KC_LOCATION": "us-central1",
         "DBT_KC_ENTRY_GROUP": "kc-grp",

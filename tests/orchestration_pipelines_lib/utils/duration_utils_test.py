@@ -13,9 +13,12 @@
 # limitations under the License.
 #
 """Unit tests for the duration_utils module."""
+
 import unittest
 from datetime import timedelta
-from orchestration_pipelines_lib.utils.duration_utils import duration_to_timedelta
+from orchestration_pipelines_lib.utils.duration_utils import (
+    duration_to_timedelta,
+)
 
 
 class TestDurationUtils(unittest.TestCase):
@@ -33,8 +36,9 @@ class TestDurationUtils(unittest.TestCase):
 
         for val, expected in cases:
             with self.subTest(val=val):
-                self.assertEqual(duration_to_timedelta(val),
-                                 timedelta(seconds=expected))
+                self.assertEqual(
+                    duration_to_timedelta(val), timedelta(seconds=expected)
+                )
 
     def test_combined_durations(self):
         """Test strings containing multiple units."""
@@ -46,8 +50,9 @@ class TestDurationUtils(unittest.TestCase):
 
         for val, expected in cases:
             with self.subTest(val=val):
-                self.assertEqual(duration_to_timedelta(val),
-                                 timedelta(seconds=expected))
+                self.assertEqual(
+                    duration_to_timedelta(val), timedelta(seconds=expected)
+                )
 
     def test_decimals_and_formatting(self):
         """Test floating point amounts and varying string formats."""
@@ -61,8 +66,9 @@ class TestDurationUtils(unittest.TestCase):
 
         for val, expected in cases:
             with self.subTest(val=val):
-                self.assertEqual(duration_to_timedelta(val),
-                                 timedelta(seconds=expected))
+                self.assertEqual(
+                    duration_to_timedelta(val), timedelta(seconds=expected)
+                )
 
     def test_iso8601_durations(self):
         """Test ISO 8601 duration string conversions."""
@@ -110,9 +116,10 @@ class TestDurationUtils(unittest.TestCase):
 
         for val, expected in cases:
             with self.subTest(val=val):
-                self.assertEqual(duration_to_timedelta(val),
-                                 timedelta(seconds=expected))
+                self.assertEqual(
+                    duration_to_timedelta(val), timedelta(seconds=expected)
+                )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

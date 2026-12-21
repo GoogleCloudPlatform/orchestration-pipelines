@@ -19,13 +19,21 @@ import unittest
 from unittest.mock import MagicMock
 
 from orchestration_pipelines_lib.internal_models.pipeline import (
-    CloudDefaultsModel, DefaultsModel, ExecutionConfigDefaultsModel,
-    MetaDataModel, PipelineModel, RunnerType)
-from orchestration_pipelines_lib.internal_models.triggers import \
-    ScheduleTriggerModel
+    CloudDefaultsModel,
+    DefaultsModel,
+    ExecutionConfigDefaultsModel,
+    MetaDataModel,
+    PipelineModel,
+    RunnerType,
+)
+from orchestration_pipelines_lib.internal_models.triggers import (
+    ScheduleTriggerModel,
+)
 from orchestration_pipelines_lib.utils.pipeline_metadata import PipelineMetadata
 from orchestration_pipelines_models.manifest.manifest import Manifest
-from orchestration_pipelines_models.manifest.manifest_pb2 import DeploymentOrigination
+from orchestration_pipelines_models.manifest.manifest_pb2 import (
+    DeploymentOrigination,
+)
 
 
 class TestPipelineMetadata(unittest.TestCase):
@@ -44,47 +52,59 @@ class TestPipelineMetadata(unittest.TestCase):
         mock_deployment_details.git_repo = "github.com/my-org/my-repo"
         mock_deployment_details.git_branch = "main"
         mock_deployment_details.commit_sha = "abcdef123"
-        self.mock_manifest.get_deployment_details.return_value = mock_deployment_details
+        self.mock_manifest.get_deployment_details.return_value = (
+            mock_deployment_details
+        )
 
         # Real PipelineModel
         self.pipeline_id = "test-pipeline"
         self.version_id = "v1.0.0"
         self.pipeline_model = PipelineModel(
             defaults=DefaultsModel(
-                cloudDefault=CloudDefaultsModel(project="test-proj",
-                                                region="us-central1"),
-                executionConfigDefault=ExecutionConfigDefaultsModel(
-                    retries=1)),
-            metadata=MetaDataModel(pipelineId=self.pipeline_id,
-                                   description="A test pipeline.",
-                                   owner="test-owner",
-                                   tags=[
-                                       "customer-tag-1",
-                                       "op:owner:should-be-filtered",
-                                       "customer-tag-2"
-                                   ]),
+                cloudDefault=CloudDefaultsModel(
+                    project="test-proj", region="us-central1"
+                ),
+                executionConfigDefault=ExecutionConfigDefaultsModel(retries=1),
+            ),
+            metadata=MetaDataModel(
+                pipelineId=self.pipeline_id,
+                description="A test pipeline.",
+                owner="test-owner",
+                tags=[
+                    "customer-tag-1",
+                    "op:owner:should-be-filtered",
+                    "customer-tag-2",
+                ],
+            ),
             runner=RunnerType.AIRFLOW,
             triggers=[
-                ScheduleTriggerModel(type="schedule",
-                                     scheduleInterval="0 0 * * *",
-                                     startTime="2023-01-01T00:00:00",
-                                     endTime="2024-01-01T00:00:00",
-                                     catchup=False,
-                                     timezone="America/New_York")
+                ScheduleTriggerModel(
+                    type="schedule",
+                    scheduleInterval="0 0 * * *",
+                    startTime="2023-01-01T00:00:00",
+                    endTime="2024-01-01T00:00:00",
+                    catchup=False,
+                    timezone="America/New_York",
+                )
             ],
-            actions=[])
+            actions=[],
+        )
 
     def test_initialization_and_properties(self):
         """Test that basic properties are correctly initialized."""
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    manifest=self.mock_manifest,
-                                    version_id=self.version_id,
-                                    source_filepath="gs://my-bucket/test-pipeline.yml")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://my-bucket/test-pipeline.yml",
+        )
         # Check internal attributes are set as expected
         self.assertEqual(metadata._pipeline_id, self.pipeline_id)
         self.assertEqual(metadata._bundle_id, "test-bundle")
         self.assertEqual(metadata._version_id, self.version_id)
-        self.assertEqual(metadata._source_filepath, "gs://my-bucket/test-pipeline.yml")
+        self.assertEqual(
+            metadata._source_filepath, "gs://my-bucket/test-pipeline.yml"
+        )
         self.assertFalse(metadata._is_paused)
         self.assertTrue(metadata._is_current)
         self.assertEqual(metadata._origination, "GIT_CI_CD")
@@ -96,18 +116,22 @@ class TestPipelineMetadata(unittest.TestCase):
         """Tests the is_paused method."""
         # Case 1: Pipeline is not paused
         self.mock_manifest.is_paused.return_value = False
-        metadata_not_paused = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                               manifest=self.mock_manifest,
-                                               version_id=self.version_id,
-                                               source_filepath="gs://dummy")
+        metadata_not_paused = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://dummy",
+        )
         self.assertFalse(metadata_not_paused.is_paused())
 
         # Case 2: Pipeline is paused
         self.mock_manifest.is_paused.return_value = True
-        metadata_paused = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                           manifest=self.mock_manifest,
-                                           version_id=self.version_id,
-                                           source_filepath="gs://dummy")
+        metadata_paused = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://dummy",
+        )
         self.assertTrue(metadata_paused.is_paused())
 
     def test_prevent_auto_executions(self):
@@ -115,55 +139,67 @@ class TestPipelineMetadata(unittest.TestCase):
         # Case 1: Versioned, current, not paused -> auto executions should NOT be prevented
         self.mock_manifest.is_current.return_value = True
         self.mock_manifest.is_paused.return_value = False
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    manifest=self.mock_manifest,
-                                    version_id=self.version_id,
-                                    source_filepath="gs://dummy")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://dummy",
+        )
         self.assertFalse(metadata.prevent_auto_executions())
         self.assertFalse(metadata.is_unversioned())
 
         # Case 2: Versioned, not current, not paused -> auto executions SHOULD be prevented
         self.mock_manifest.is_current.return_value = False
         self.mock_manifest.is_paused.return_value = False
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    manifest=self.mock_manifest,
-                                    version_id=self.version_id,
-                                    source_filepath="gs://dummy")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://dummy",
+        )
         self.assertTrue(metadata.prevent_auto_executions())
 
         # Case 3: Versioned, current, paused -> auto executions SHOULD be prevented
         self.mock_manifest.is_current.return_value = True
         self.mock_manifest.is_paused.return_value = True
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    manifest=self.mock_manifest,
-                                    version_id=self.version_id,
-                                    source_filepath="gs://dummy")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://dummy",
+        )
         self.assertTrue(metadata.prevent_auto_executions())
 
         # Case 4: Versioned, not current, paused -> auto executions SHOULD be prevented
         self.mock_manifest.is_current.return_value = False
         self.mock_manifest.is_paused.return_value = True
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    manifest=self.mock_manifest,
-                                    version_id=self.version_id,
-                                    source_filepath="gs://dummy")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://dummy",
+        )
         self.assertTrue(metadata.prevent_auto_executions())
 
         # Case 5: Unversioned -> auto executions should NOT be prevented
-        metadata_unversioned = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                                source_filepath="gs://dummy")
+        metadata_unversioned = PipelineMetadata(
+            pipeline_id=self.pipeline_id, source_filepath="gs://dummy"
+        )
         self.assertFalse(metadata_unversioned.prevent_auto_executions())
         self.assertTrue(metadata_unversioned.is_unversioned())
 
     def test_tags_generation(self):
         """Test the generation of DAG tags."""
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    manifest=self.mock_manifest,
-                                    version_id=self.version_id,
-                                    source_filepath="gs://dummy")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://dummy",
+        )
         tags = metadata.generate_tags(
             owner=self.pipeline_model.metadata.owner,
-            customer_tags=self.pipeline_model.metadata.tags)
+            customer_tags=self.pipeline_model.metadata.tags,
+        )
 
         # Check for orchestration tags
         self.assertIn("op:orchestration_pipeline", tags)
@@ -185,23 +221,28 @@ class TestPipelineMetadata(unittest.TestCase):
         self.mock_manifest.is_paused.return_value = True
         self.mock_manifest.is_current.return_value = False
 
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    manifest=self.mock_manifest,
-                                    version_id=self.version_id,
-                                    source_filepath="gs://dummy")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://dummy",
+        )
         tags = metadata.generate_tags(
             owner=self.pipeline_model.metadata.owner,
-            customer_tags=self.pipeline_model.metadata.tags)
+            customer_tags=self.pipeline_model.metadata.tags,
+        )
 
         self.assertIn("op:is_paused", tags)
         self.assertNotIn("op:is_current", tags)
 
     def test_doc_md_generation_full(self):
         """Test the generation of the doc_md JSON string with all fields."""
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    manifest=self.mock_manifest,
-                                    version_id=self.version_id,
-                                    source_filepath="gs://example-bucket/data/test-bundle/versions/v1.0.0/test-pipeline.yml")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://example-bucket/data/test-bundle/versions/v1.0.0/test-pipeline.yml",
+        )
         schedule_trigger = self.pipeline_model.triggers[0]
         doc_md_str = metadata.generate_doc_md(
             owner=self.pipeline_model.metadata.owner,
@@ -220,16 +261,16 @@ class TestPipelineMetadata(unittest.TestCase):
             "op_deployment_details": {
                 "op_repository": "github.com/my-org/my-repo",
                 "op_branch": "main",
-                "op_commit_sha": "abcdef123"
+                "op_commit_sha": "abcdef123",
             },
             "op_schedule": {
                 "scheduleInterval": "0 0 * * *",
                 "startTime": "2023-01-01T00:00:00",
                 "endTime": "2024-01-01T00:00:00",
                 "catchup": False,
-                "timezone": "America/New_York"
+                "timezone": "America/New_York",
             },
-            "op_source_filepath": "gs://example-bucket/data/test-bundle/versions/v1.0.0/test-pipeline.yml"
+            "op_source_filepath": "gs://example-bucket/data/test-bundle/versions/v1.0.0/test-pipeline.yml",
         }
         self.assertDictEqual(doc_md, expected_doc)
 
@@ -239,10 +280,12 @@ class TestPipelineMetadata(unittest.TestCase):
         self.pipeline_model.triggers = []
         # Modify manifest to have no deployment details
         self.mock_manifest.get_deployment_details.return_value = None
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    manifest=self.mock_manifest,
-                                    version_id=self.version_id,
-                                    source_filepath="gs://dummy/path.yml")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://dummy/path.yml",
+        )
         doc_md_str = metadata.generate_doc_md(
             owner=self.pipeline_model.metadata.owner,
             schedule_trigger=None,
@@ -262,17 +305,22 @@ class TestPipelineMetadata(unittest.TestCase):
         """Test behavior with empty or None values for optional fields."""
         self.pipeline_model.metadata.owner = ""
         self.pipeline_model.metadata.tags = None
-        self.mock_manifest.get_deployment_details.return_value.origination = None
+        self.mock_manifest.get_deployment_details.return_value.origination = (
+            None
+        )
 
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    manifest=self.mock_manifest,
-                                    version_id=self.version_id,
-                                    source_filepath="gs://dummy/path.yml")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id,
+            manifest=self.mock_manifest,
+            version_id=self.version_id,
+            source_filepath="gs://dummy/path.yml",
+        )
 
         # Test tags
         tags = metadata.generate_tags(
             owner=self.pipeline_model.metadata.owner,
-            customer_tags=self.pipeline_model.metadata.tags)
+            customer_tags=self.pipeline_model.metadata.tags,
+        )
         self.assertNotIn("op:owner:", tags)  # Should not be present if empty
         self.assertNotIn("customer-tag-1", tags)  # Should not be present
 
@@ -289,8 +337,9 @@ class TestPipelineMetadata(unittest.TestCase):
 
     def test_no_manifest(self):
         """Test behavior when manifest and version_id are not provided (non-versioned path)."""
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id,
-                                    source_filepath="gs://dummy/path.yml")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id, source_filepath="gs://dummy/path.yml"
+        )
 
         # Check properties
         self.assertEqual(metadata._pipeline_id, self.pipeline_id)
@@ -308,8 +357,7 @@ class TestPipelineMetadata(unittest.TestCase):
 
         # Check tags
         tags = metadata.generate_tags(
-            owner="my-owner",
-            customer_tags=["tag-a", "tag-b"]
+            owner="my-owner", customer_tags=["tag-a", "tag-b"]
         )
         self.assertIn("op:orchestration_pipeline", tags)
         self.assertIn("op:pipeline:test-pipeline", tags)
@@ -342,13 +390,17 @@ class TestPipelineMetadata(unittest.TestCase):
     def test_empty_source_filepath(self):
         """Test that initializing with empty source_filepath."""
 
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id, source_filepath="")
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id, source_filepath=""
+        )
 
         self.assertEqual(str(metadata.source_filepath), "")
 
     def test_none_source_filepath(self):
         """Test that initializing with None source_filepath."""
 
-        metadata = PipelineMetadata(pipeline_id=self.pipeline_id, source_filepath=None)
+        metadata = PipelineMetadata(
+            pipeline_id=self.pipeline_id, source_filepath=None
+        )
 
         self.assertEqual(str(metadata.source_filepath), "")

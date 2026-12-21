@@ -52,6 +52,7 @@ class TestFileManager(unittest.TestCase):
     def test_initialization_with_default_gcs_client(self, mock_client):
         """Tests that initialization with default gcs client."""
         from orchestration_pipelines_lib.utils import file_manager
+
         file_manager._GCS_CLIENT = None
         fm = FileManager()
         fm._get_gcs_client()
@@ -65,8 +66,9 @@ class TestFileManager(unittest.TestCase):
         """Tests that read local file success."""
         local_path = "/path/to/my_file.txt"
         file_content = "hello world"
-        with patch("builtins.open",
-                   mock_open(read_data=file_content)) as mock_file:
+        with patch(
+            "builtins.open", mock_open(read_data=file_content)
+        ) as mock_file:
             content = self.file_manager.read(local_path)
             self.assertEqual(content, file_content)
             mock_file.assert_called_once_with(local_path, encoding="utf-8")
@@ -86,7 +88,9 @@ class TestFileManager(unittest.TestCase):
     # pylint: disable=unused-argument
     def test_read_local_path_is_not_a_file(self, mock_isfile, mock_exists):
         """Tests that read local path is not a file."""
-        with patch("builtins.open", side_effect=IsADirectoryError("is a directory")):
+        with patch(
+            "builtins.open", side_effect=IsADirectoryError("is a directory")
+        ):
             with self.assertRaises(OrchestrationPipelinesInvalidPathError):
                 self.file_manager.read("/a_directory")
 
@@ -115,7 +119,9 @@ class TestFileManager(unittest.TestCase):
     def test_read_gcs_file_not_found(self):
         """Tests that read gcs file not found."""
         gcs_uri = "gs://example-bucket/non_existent.txt"
-        self.mock_blob.download_as_text.side_effect = gcp_exceptions.NotFound("not found")
+        self.mock_blob.download_as_text.side_effect = gcp_exceptions.NotFound(
+            "not found"
+        )
         with self.assertRaises(OrchestrationPipelinesFileNotFoundError):
             self.file_manager.read(gcs_uri)
 
@@ -130,7 +136,8 @@ class TestFileManager(unittest.TestCase):
         """Tests that read gcs access error."""
         gcs_uri = "gs://example-bucket/my_file.txt"
         self.mock_gcs_client.get_bucket.side_effect = gcp_exceptions.Forbidden(
-            "no access")
+            "no access"
+        )
         with self.assertRaises(OrchestrationPipelinesFileReadError):
             self.file_manager.read(gcs_uri)
 
@@ -165,7 +172,8 @@ class TestFileManager(unittest.TestCase):
         """Tests that exists gcs access error."""
         gcs_uri = "gs://example-bucket/my_file.txt"
         self.mock_gcs_client.get_bucket.side_effect = gcp_exceptions.Forbidden(
-            "no access")
+            "no access"
+        )
         self.assertFalse(self.file_manager.exists(gcs_uri))
 
     # pylint: disable=protected-access
@@ -180,7 +188,8 @@ class TestFileManager(unittest.TestCase):
         """Tests for the private _parse_gcs_uri method."""
         # Success cases
         bucket, blob = self.file_manager._parse_gcs_uri(
-            "gs://example-bucket/my/blob/path.txt")
+            "gs://example-bucket/my/blob/path.txt"
+        )
         self.assertEqual(bucket, "example-bucket")
         self.assertEqual(blob, "my/blob/path.txt")
 
@@ -219,13 +228,16 @@ class TestFileManager(unittest.TestCase):
 
         # GCS API error
         self.mock_gcs_client.get_bucket.side_effect = gcp_exceptions.NotFound(
-            "not found")
+            "not found"
+        )
         with self.assertRaises(OrchestrationPipelinesFileReadError):
             self.file_manager._read_gcs_file(gcs_uri)
         self.mock_gcs_client.get_bucket.side_effect = None  # Reset side effect
 
         # Blob does not exist
-        self.mock_blob.download_as_text.side_effect = gcp_exceptions.NotFound("not found")
+        self.mock_blob.download_as_text.side_effect = gcp_exceptions.NotFound(
+            "not found"
+        )
         with self.assertRaises(OrchestrationPipelinesFileNotFoundError):
             self.file_manager._read_gcs_file(gcs_uri)
 
@@ -347,14 +359,14 @@ class TestFileManager(unittest.TestCase):
         local_data_root = "/home/airflow/gcs/data"
         full_path = (
             "/home/airflow/gcs/data/test_bundle/versions/"
-            "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p/scripts/requirements.txt")
-
-        expected_relative_path = (
-            "test_bundle/versions/a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p/scripts/requirements.txt"
+            "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p/scripts/requirements.txt"
         )
 
+        expected_relative_path = "test_bundle/versions/a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p/scripts/requirements.txt"
+
         result = self.file_manager.extract_relative_path(
-            full_path, local_data_root)
+            full_path, local_data_root
+        )
         self.assertEqual(result, expected_relative_path)
 
     def test_extract_relative_path_without_local_data_root(self):
@@ -412,8 +424,14 @@ def file_manager() -> FileManager:
 @pytest.mark.parametrize(
     ("resolved_path", "expected_uri"),
     [
-        ("gs://example-bucket/dags/file.txt", "gs://example-bucket/dags/file.txt"),
-        ("/home/airflow/gcs/dags/file.txt", "gs://example-bucket/dags/file.txt"),
+        (
+            "gs://example-bucket/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
+        (
+            "/home/airflow/gcs/dags/file.txt",
+            "gs://example-bucket/dags/file.txt",
+        ),
     ],
 )
 def test_to_gcs_uri_success(

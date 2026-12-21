@@ -23,7 +23,6 @@ from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils imp
 
 
 class GcsUtilsTest(unittest.TestCase):
-
     def setUp(self):
         util._UPLOADED_RUN_NOTEBOOK_PATHS.clear()
         util._get_run_notebook_content_hash.cache_clear()
@@ -71,9 +70,7 @@ class GcsUtilsTest(unittest.TestCase):
         """Test existing content-addressed blob skips upload without reload or local I/O."""
         mock_blob = MagicMock()
         mock_blob.exists.return_value = True
-        mock_storage_client.return_value.bucket.return_value.blob.return_value = (
-            mock_blob
-        )
+        mock_storage_client.return_value.bucket.return_value.blob.return_value = mock_blob
 
         util.upload_run_notebook_if_needed(
             "gs://example-bucket/data/run_notebook_abc123def456.py"
@@ -97,9 +94,7 @@ class GcsUtilsTest(unittest.TestCase):
         mock_blob.upload_from_filename.side_effect = PreconditionFailed(
             "already exists"
         )
-        mock_storage_client.return_value.bucket.return_value.blob.return_value = (
-            mock_blob
-        )
+        mock_storage_client.return_value.bucket.return_value.blob.return_value = mock_blob
 
         with patch("importlib.resources.as_file") as mock_as_file:
             mock_as_file.return_value.__enter__.return_value = (
@@ -122,9 +117,7 @@ class GcsUtilsTest(unittest.TestCase):
         """Test subsequent calls for the same GCS path skip GCS RPCs."""
         mock_blob = MagicMock()
         mock_blob.exists.return_value = True
-        mock_storage_client.return_value.bucket.return_value.blob.return_value = (
-            mock_blob
-        )
+        mock_storage_client.return_value.bucket.return_value.blob.return_value = mock_blob
 
         gcs_path_a = "gs://example-bucket/data/run_notebook_aaaaaaaaaaaa.py"
         gcs_path_b = "gs://other-bucket/data/run_notebook_aaaaaaaaaaaa.py"
@@ -146,9 +139,7 @@ class GcsUtilsTest(unittest.TestCase):
         """Test expired TTL triggers a fresh check and re-upload if blob was deleted."""
         mock_blob = MagicMock()
         mock_blob.exists.side_effect = [True, False]
-        mock_storage_client.return_value.bucket.return_value.blob.return_value = (
-            mock_blob
-        )
+        mock_storage_client.return_value.bucket.return_value.blob.return_value = mock_blob
 
         gcs_path = "gs://example-bucket/data/run_notebook_aaaaaaaaaaaa.py"
         with (
@@ -191,9 +182,7 @@ class GcsUtilsTest(unittest.TestCase):
             .read_bytes()
         )
         expected_hash = hashlib.sha256(notebook_bytes).hexdigest()[:12]
-        expected = (
-            f"gs://example-bucket/data/run_notebook_{expected_hash}.py"
-        )
+        expected = f"gs://example-bucket/data/run_notebook_{expected_hash}.py"
         with patch.dict(os.environ, {"GCS_BUCKET": "example-bucket"}):
             self.assertEqual(util.get_run_notebook_gcs_path(), expected)
 
@@ -209,9 +198,7 @@ class GcsUtilsTest(unittest.TestCase):
         hash_v1 = hashlib.sha256(content_v1).hexdigest()[:12]
         hash_v2 = hashlib.sha256(content_v2).hexdigest()[:12]
 
-        mock_res_files.return_value.joinpath.return_value.read_bytes.return_value = (
-            content_v1
-        )
+        mock_res_files.return_value.joinpath.return_value.read_bytes.return_value = content_v1
         with patch.dict(os.environ, {"GCS_BUCKET": "example-bucket"}):
             path_v1 = util.get_run_notebook_gcs_path()
             # Cached call should not re-read the file.
@@ -225,9 +212,7 @@ class GcsUtilsTest(unittest.TestCase):
         )
 
         util._get_run_notebook_content_hash.cache_clear()
-        mock_res_files.return_value.joinpath.return_value.read_bytes.return_value = (
-            content_v2
-        )
+        mock_res_files.return_value.joinpath.return_value.read_bytes.return_value = content_v2
         with patch.dict(os.environ, {"GCS_BUCKET": "example-bucket"}):
             path_v2 = util.get_run_notebook_gcs_path()
         self.assertEqual(

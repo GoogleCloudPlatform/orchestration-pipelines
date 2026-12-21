@@ -13,44 +13,64 @@
 # limitations under the License.
 #
 """Unit tests for Dataproc utility functions."""
+
 import os
 
 import unittest
 from unittest.mock import patch
-from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils import dataproc_utils as util
+from orchestration_pipelines_lib.dag_generator.airflow_adapters.common_utils import (
+    dataproc_utils as util,
+)
 
 
 class DataprocUtilsTest(unittest.TestCase):
-
     def test_get_pyspark_batch_config_notebook(self):
         """Tests batch config generation for a notebook action."""
         # Creating an object to match the attribute access in the function (action.type)
         action = type(
-            'obj', (object, ), {
-                'type': 'notebook',
-                'filename': 'my_analysis.ipynb',
-                'archives': ['gs://bucket/archive.zip'],
-                'py_files': [],
-                'params': {'date': '2026-06-19'}
-            })
+            "obj",
+            (object,),
+            {
+                "type": "notebook",
+                "filename": "my_analysis.ipynb",
+                "archives": ["gs://bucket/archive.zip"],
+                "py_files": [],
+                "params": {"date": "2026-06-19"},
+            },
+        )
 
         with patch.dict(os.environ, {"GCS_BUCKET": "example-bucket"}):
             config = util.get_pyspark_batch_config(
-                action, "gs://wrapper/run_notebook.py")
+                action, "gs://wrapper/run_notebook.py"
+            )
 
-            self.assertEqual(config["main_python_file_uri"],
-                             "gs://wrapper/run_notebook.py")
+            self.assertEqual(
+                config["main_python_file_uri"], "gs://wrapper/run_notebook.py"
+            )
             self.assertEqual(
                 config["args"],
-                ["my_analysis.ipynb", "example-bucket", "{{ run_id }}", '{"date": "2026-06-19"}'])
-            self.assertEqual(config["archive_uris"],
-                             ["gs://bucket/archive.zip"])
+                [
+                    "my_analysis.ipynb",
+                    "example-bucket",
+                    "{{ run_id }}",
+                    '{"date": "2026-06-19"}',
+                ],
+            )
+            self.assertEqual(
+                config["archive_uris"], ["gs://bucket/archive.zip"]
+            )
 
     def test_get_pyspark_batch_config_notebook_custom_output_uri_prefix(self):
         """Tests batch config passes custom outputUriPrefix (trailing slashes stripped)."""
         for raw_prefix, expected_arg in [
-            ("gs://custom-bucket/notebooks/out/", "gs://custom-bucket/notebooks/out"),
-            ("gs://custom-bucket/notebooks/out", "gs://custom-bucket/notebooks/out"),
+            (
+                "gs://custom-bucket/notebooks/out/",
+                "gs://custom-bucket/notebooks/out",
+            ),
+            (
+                "gs://custom-bucket/notebooks/out",
+                "gs://custom-bucket/notebooks/out",
+            ),
             ("gs://custom-bucket/", "gs://custom-bucket"),
             ("gs://custom-bucket///", "gs://custom-bucket"),
         ]:
@@ -136,22 +156,25 @@ class DataprocUtilsTest(unittest.TestCase):
     def test_get_pyspark_batch_config_script(self):
         """Tests batch config generation for a standard pyspark script action."""
         action = type(
-            'obj',
-            (object, ),
+            "obj",
+            (object,),
             {
-                'type': 'pyspark',
-                'filename': 'gs://bucket/script.py',
-                'archives': None,  # Testing the default empty list fallback
-                'py_files': [],
-                'params': None
-            })
+                "type": "pyspark",
+                "filename": "gs://bucket/script.py",
+                "archives": None,  # Testing the default empty list fallback
+                "py_files": [],
+                "params": None,
+            },
+        )
 
         with patch.dict(os.environ, {"GCS_BUCKET": "example-bucket"}):
             config = util.get_pyspark_batch_config(
-                action, "gs://wrapper/run_notebook.py")
+                action, "gs://wrapper/run_notebook.py"
+            )
 
-            self.assertEqual(config["main_python_file_uri"],
-                             "gs://bucket/script.py")
+            self.assertEqual(
+                config["main_python_file_uri"], "gs://bucket/script.py"
+            )
             self.assertEqual(config.get("args", []), [])
             self.assertEqual(config["archive_uris"], [])
 

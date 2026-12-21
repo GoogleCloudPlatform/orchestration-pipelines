@@ -93,13 +93,13 @@ def test_get_dag_tags_with_all_required_tags_returns_matching_dags(db_session):
             DagTag(dag_id=matching_dag_id, name=f"op:bundle:{bundle_id}"),
             DagTag(dag_id=matching_dag_id, name="op:pipeline:test_pipeline"),
             DagTag(dag_id=matching_dag_id, name="extra_tag"),
-
             DagTag(dag_id=partial_dag_id, name="op:is_current"),
             DagTag(dag_id=partial_dag_id, name=f"op:bundle:{bundle_id}"),
-
             DagTag(dag_id=other_bundle_dag_id, name="op:is_current"),
             DagTag(dag_id=other_bundle_dag_id, name="op:bundle:other_bundle"),
-            DagTag(dag_id=other_bundle_dag_id, name="op:pipeline:test_pipeline"),
+            DagTag(
+                dag_id=other_bundle_dag_id, name="op:pipeline:test_pipeline"
+            ),
         ]
     )
     db_session.commit()

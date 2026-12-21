@@ -306,9 +306,7 @@ def test_apply_dynamic_bindings_defaults_filtering_and_python_sync(tmp_path):
     py_act, bq_act, dts_act = pipeline.actions
 
     # Local Python skips GCP defaults; GCP/DTS actions consume project_id and location.
-    assert (
-        runtime_resolver._applicable_defaults_bindings(r_ctx, py_act) == []
-    )
+    assert runtime_resolver._applicable_defaults_bindings(r_ctx, py_act) == []
     assert {
         k
         for k, _ in runtime_resolver._applicable_defaults_bindings(
@@ -434,7 +432,9 @@ def test_reconvert_action_versioned_profiles_and_static_reuse(
         )
     assert "No operator kwargs builder registered" in caplog.text
     assert (
-        dyn_op._op_action_model.config.resource_profile.runtime_config["version"]
+        dyn_op._op_action_model.config.resource_profile.runtime_config[
+            "version"
+        ]
         == "2.3"
     )
 
@@ -455,7 +455,9 @@ def test_reconvert_action_versioned_profiles_and_static_reuse(
         "resource_profile_name": "us-east1"
     }
     assert (
-        stat_op._op_action_model.config.resource_profile.runtime_config["version"]
+        stat_op._op_action_model.config.resource_profile.runtime_config[
+            "version"
+        ]
         == "2.2"
     )
 
@@ -1339,8 +1341,18 @@ def test_runtime_resolution_mixin_pre_execute_skips_non_sql_dataproc(
     [
         ({"enabled": True}, True),
         ({"enabled": True, "transport_type": "gcplineage"}, True),
-        ({"enabled": True, "transport_type": "gcplineage", "project_id": "p"}, True),
-        ({"enabled": True, "transport_type": "gcplineage", "location": "us"}, True),
+        (
+            {
+                "enabled": True,
+                "transport_type": "gcplineage",
+                "project_id": "p",
+            },
+            True,
+        ),
+        (
+            {"enabled": True, "transport_type": "gcplineage", "location": "us"},
+            True,
+        ),
         (
             {
                 "enabled": True,
@@ -1351,7 +1363,11 @@ def test_runtime_resolution_mixin_pre_execute_skips_non_sql_dataproc(
             False,
         ),
         (
-            {"enabled": True, "transport_type": "http", "url": "https://m.example"},
+            {
+                "enabled": True,
+                "transport_type": "http",
+                "url": "https://m.example",
+            },
             False,
         ),
         ({"enabled": True, "url": "https://m.example"}, False),
@@ -1395,7 +1411,13 @@ def test_consumes_gcp_defaults_dbt_lineage_branches(
         ({"entry_group": "g", "project_id": "p", "location": "us"}, False),
         (None, False),
     ],
-    ids=["defaults_only", "project_only", "location_only", "both_explicit", "none"],
+    ids=[
+        "defaults_only",
+        "project_only",
+        "location_only",
+        "both_explicit",
+        "none",
+    ],
 )
 def test_consumes_gcp_defaults_dbt_knowledge_catalog_branches(
     kc_kwargs: dict[str, Any] | None,
