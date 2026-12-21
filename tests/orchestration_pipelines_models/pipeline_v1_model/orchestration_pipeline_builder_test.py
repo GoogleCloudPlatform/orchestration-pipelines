@@ -41,9 +41,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
             "defaults": {
                 "project_id": "example-project",
                 "location": "us-central1",
-                "execution_config": {
-                    "retries": 1
-                }
+                "execution_config": {"retries": 1},
             },
             "actions": [
                 {
@@ -51,10 +49,10 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                         "name": "dummy_action",
                         "main_file_path": "dummy.py",
                         "python_callable": "dummy",
-                        "engine": {"local": {}}
+                        "engine": {"local": {}},
                     }
                 }
-            ]
+            ],
         }
         base.update(kwargs)
         return base
@@ -64,7 +62,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         pipeline_def = self._get_valid_pipeline_def(
             pipeline_id="test_pipeline_1",
             description="A test pipeline",
-            tags=["test", "example"]
+            tags=["test", "example"],
         )
 
         pipeline = OrchestrationPipelineBuilder.build(pipeline_def)
@@ -83,9 +81,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
             defaults={
                 "project_id": "example-project",
                 "location": "us-central1",
-                "execution_config": {
-                    "retries": 1
-                }
+                "execution_config": {"retries": 1},
             }
         )
 
@@ -106,7 +102,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                 },
                 "on_pipeline_success": {
                     "email": ["user1@example.com", "user2@example.com"]
-                }
+                },
             }
         )
 
@@ -134,7 +130,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                         "start_time": "2025-10-01T00:00:00",
                         "end_time": "2026-10-01T00:00:00",
                         "catchup": False,
-                        "timezone": "UTC"
+                        "timezone": "UTC",
                     }
                 }
             ]
@@ -166,9 +162,11 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                         "engine": {
                             "bigquery": {
                                 "location": "US",
-                                "impersonation_chain": ["test-sa@example-project.iam.gserviceaccount.com"]
+                                "impersonation_chain": [
+                                    "test-sa@example-project.iam.gserviceaccount.com"
+                                ],
                             }
-                        }
+                        },
                     }
                 }
             ]
@@ -184,8 +182,10 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertTrue(sql_action.query.HasField("inline"))
         self.assertEqual(
             sql_action.query.inline,
-            ("CREATE TABLE IF NOT EXISTS `example-project.my_dataset.my_table` "
-             "(id INT64, name STRING, timestamp TIMESTAMP );"),
+            (
+                "CREATE TABLE IF NOT EXISTS `example-project.my_dataset.my_table` "
+                "(id INT64, name STRING, timestamp TIMESTAMP );"
+            ),
         )
         self.assertEqual(sql_action.execution_timeout, "1h 30m")
         self.assertTrue(sql_action.engine.HasField("bigquery"))
@@ -204,7 +204,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                     "sql": {
                         "name": "run_bigquery_insert_job_create",
                         "query": {"inline": "CREATE TABLE ..."},
-                        "engine": {"bigquery": {}}
+                        "engine": {"bigquery": {}},
                     }
                 },
                 {
@@ -218,11 +218,13 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                             "bigquery": {
                                 "location": "US",
                                 "destination_table": "example-project.my_dataset.my_table_query_results",
-                                "impersonation_chain": ["test-sa@example-project.iam.gserviceaccount.com"]
+                                "impersonation_chain": [
+                                    "test-sa@example-project.iam.gserviceaccount.com"
+                                ],
                             }
-                        }
+                        },
                     }
-                }
+                },
             ]
         )
 
@@ -233,13 +235,16 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertTrue(action.HasField("sql"))
         sql_action = action.sql
         self.assertEqual(sql_action.name, "run_bigquery_insert_job_select")
-        self.assertListEqual(list(sql_action.depends_on),
-                             ["run_bigquery_insert_job_create"])
+        self.assertListEqual(
+            list(sql_action.depends_on), ["run_bigquery_insert_job_create"]
+        )
         self.assertTrue(sql_action.query.HasField("inline"))
         self.assertEqual(
             sql_action.query.inline,
-            ("SELECT COUNT(*) AS row_count FROM "
-             "`example-project.my_dataset.my_table` LIMIT 1;"),
+            (
+                "SELECT COUNT(*) AS row_count FROM "
+                "`example-project.my_dataset.my_table` LIMIT 1;"
+            ),
         )
         self.assertTrue(sql_action.engine.HasField("bigquery"))
         bq_engine = sql_action.engine.bigquery
@@ -261,25 +266,25 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                     "sql": {
                         "name": "run_bigquery_insert_job_create",
                         "query": {"inline": "CREATE TABLE ..."},
-                        "engine": {"bigquery": {}}
+                        "engine": {"bigquery": {}},
                     }
                 },
                 {
                     "sql": {
                         "name": "run_bigquery_insert_job_select_file",
                         "depends_on": ["run_bigquery_insert_job_create"],
-                        "query": {
-                            "path": "count_rows.sql"
-                        },
+                        "query": {"path": "count_rows.sql"},
                         "engine": {
                             "bigquery": {
                                 "location": "US",
                                 "destination_table": "example-project.my_dataset.my_table_query_results2",
-                                "impersonation_chain": ["test-sa@example-project.iam.gserviceaccount.com"]
+                                "impersonation_chain": [
+                                    "test-sa@example-project.iam.gserviceaccount.com"
+                                ],
                             }
-                        }
+                        },
                     }
-                }
+                },
             ]
         )
 
@@ -289,17 +294,19 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         action = pipeline.actions[1]
         self.assertTrue(action.HasField("sql"))
         sql_action = action.sql
-        self.assertEqual(sql_action.name,
-                         "run_bigquery_insert_job_select_file")
-        self.assertListEqual(list(sql_action.depends_on),
-                             ["run_bigquery_insert_job_create"])
+        self.assertEqual(sql_action.name, "run_bigquery_insert_job_select_file")
+        self.assertListEqual(
+            list(sql_action.depends_on), ["run_bigquery_insert_job_create"]
+        )
         self.assertTrue(sql_action.query.HasField("path"))
         self.assertEqual(sql_action.query.path, "count_rows.sql")
         self.assertTrue(sql_action.engine.HasField("bigquery"))
         bq_engine = sql_action.engine.bigquery
         self.assertEqual(bq_engine.location, "US")
-        self.assertEqual(bq_engine.destination_table,
-                         "example-project.my_dataset.my_table_query_results2")
+        self.assertEqual(
+            bq_engine.destination_table,
+            "example-project.my_dataset.my_table_query_results2",
+        )
         self.assertListEqual(
             list(bq_engine.impersonation_chain),
             ["test-sa@example-project.iam.gserviceaccount.com"],
@@ -313,7 +320,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                     "sql": {
                         "name": "run_bigquery_insert_job_select_file",
                         "query": {"inline": "SELECT 1"},
-                        "engine": {"bigquery": {}}
+                        "engine": {"bigquery": {}},
                     }
                 },
                 {
@@ -325,13 +332,16 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                             "dbt": {
                                 "airflow_worker": {
                                     "project_directory_path": "/home/airflow/gcs/dags/dbt_project",
-                                    "select_models": ["model_1_stg", "model_2_vip"],
-                                    "tags": ["tag1"]
+                                    "select_models": [
+                                        "model_1_stg",
+                                        "model_2_vip",
+                                    ],
+                                    "tags": ["tag1"],
                                 }
                             }
-                        }
+                        },
                     }
-                }
+                },
             ]
         )
 
@@ -342,8 +352,10 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertTrue(action.HasField("pipeline"))
         pipeline_action = action.pipeline
         self.assertEqual(pipeline_action.name, "dbt_first_script_run")
-        self.assertListEqual(list(pipeline_action.depends_on),
-                             ["run_bigquery_insert_job_select_file"])
+        self.assertListEqual(
+            list(pipeline_action.depends_on),
+            ["run_bigquery_insert_job_select_file"],
+        )
         self.assertEqual(pipeline_action.execution_timeout, "30m")
         self.assertTrue(pipeline_action.framework.HasField("dbt"))
         dbt = pipeline_action.framework.dbt
@@ -353,8 +365,9 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
             airflow_worker.project_directory_path,
             "/home/airflow/gcs/dags/dbt_project",
         )
-        self.assertListEqual(list(airflow_worker.select_models),
-                             ["model_1_stg", "model_2_vip"])
+        self.assertListEqual(
+            list(airflow_worker.select_models), ["model_1_stg", "model_2_vip"]
+        )
         self.assertListEqual(list(airflow_worker.tags), ["tag1"])
 
     def test_build_action_dbt_with_invocations(self):
@@ -420,7 +433,9 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertEqual(dbt.invocations[3].command, "seed")
         build_inv = dbt.invocations[4]
         self.assertEqual(build_inv.command, "build")
-        self.assertListEqual(list(build_inv.select), ["tag:nightly", "my_model+"])
+        self.assertListEqual(
+            list(build_inv.select), ["tag:nightly", "my_model+"]
+        )
         self.assertListEqual(list(build_inv.exclude), ["legacy_model"])
         self.assertEqual(dict(build_inv.vars), {"env": "prod"})
         self.assertTrue(build_inv.full_refresh)
@@ -590,7 +605,9 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertEqual(full_dbt.lineage.project_id, "lineage-proj")
         self.assertEqual(full_dbt.lineage.location, "europe-west1")
         self.assertTrue(full_dbt.HasField("knowledge_catalog"))
-        self.assertEqual(full_dbt.knowledge_catalog.entry_group, "prod-dbt-group")
+        self.assertEqual(
+            full_dbt.knowledge_catalog.entry_group, "prod-dbt-group"
+        )
 
         http_dbt = pipeline.actions[1].pipeline.framework.dbt
         self.assertFalse(http_dbt.isolated.HasField("resources"))
@@ -621,11 +638,11 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                         "workspaceId": "example-dataform-workspace",
                                         "workflowSettingsYaml": "example_workflow_settings",
                                         "path": "definitions/example.sqlx",
-                                        "fileContents": "config { type: 'table' } select 1"
-                                    }
+                                        "fileContents": "config { type: 'table' } select 1",
+                                    },
                                 }
                             }
-                        }
+                        },
                     }
                 }
             ]
@@ -644,15 +661,21 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         dataform_service = dataform.dataform_service
         self.assertEqual(dataform_service.location, "us-central1")
         self.assertEqual(dataform_service.project_id, "example-project")
-        self.assertEqual(dataform_service.repository_id, "example-dataform-repo")
+        self.assertEqual(
+            dataform_service.repository_id, "example-dataform-repo"
+        )
         self.assertTrue(dataform_service.HasField("workflow_invocation"))
         workflow_invocation = dataform_service.workflow_invocation
-        self.assertEqual(workflow_invocation["workspaceId"],
-                         "example-dataform-workspace")
-        self.assertEqual(workflow_invocation["workflowSettingsYaml"],
-                         "example_workflow_settings")
-        self.assertEqual(workflow_invocation["path"],
-                         "definitions/example.sqlx")
+        self.assertEqual(
+            workflow_invocation["workspaceId"], "example-dataform-workspace"
+        )
+        self.assertEqual(
+            workflow_invocation["workflowSettingsYaml"],
+            "example_workflow_settings",
+        )
+        self.assertEqual(
+            workflow_invocation["path"], "definitions/example.sqlx"
+        )
         self.assertEqual(
             workflow_invocation["fileContents"],
             "config { type: 'table' } select 1",
@@ -680,24 +703,26 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                                     "machineTypeUri": "n1-standard-4",
                                                     "diskConfig": {
                                                         "bootDiskType": "pd-standard",
-                                                        "bootDiskSizeGb": 1024
-                                                    }
+                                                        "bootDiskSizeGb": 1024,
+                                                    },
                                                 },
                                                 "workerConfig": {
                                                     "numInstances": 2,
                                                     "machineTypeUri": "n1-standard-4",
                                                     "diskConfig": {
                                                         "bootDiskType": "pd-standard",
-                                                        "bootDiskSizeGb": 1024
-                                                    }
-                                                }
+                                                        "bootDiskSizeGb": 1024,
+                                                    },
+                                                },
                                             }
                                         }
                                     },
-                                    "impersonation_chain": ["test-sa@example-project.iam.gserviceaccount.com"]
+                                    "impersonation_chain": [
+                                        "test-sa@example-project.iam.gserviceaccount.com"
+                                    ],
                                 }
                             }
-                        }
+                        },
                     }
                 }
             ]
@@ -709,8 +734,9 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         action = pipeline.actions[0]
         self.assertTrue(action.HasField("notebook"))
         notebook_action = action.notebook
-        self.assertEqual(notebook_action.name,
-                         "run_dataproc_ephemeral_notebook")
+        self.assertEqual(
+            notebook_action.name, "run_dataproc_ephemeral_notebook"
+        )
         self.assertEqual(
             notebook_action.main_file_path,
             "gs://example-bucket/data/trivialNotebook.ipynb",
@@ -721,22 +747,25 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         ephemeral_cluster = dataproc_on_gce.ephemeral_cluster
         self.assertEqual(ephemeral_cluster.location, "us-central1")
         self.assertEqual(ephemeral_cluster.project_id, "example-project")
-        self.assertEqual(ephemeral_cluster.cluster_name,
-                         "ephemeral-cluster-test")
+        self.assertEqual(
+            ephemeral_cluster.cluster_name, "ephemeral-cluster-test"
+        )
         self.assertTrue(ephemeral_cluster.resource_profile.HasField("inline"))
         inline_profile = ephemeral_cluster.resource_profile.inline
         cluster_config = inline_profile.cluster_config
         master_config = cluster_config["masterConfig"]
         self.assertEqual(master_config["numInstances"], 1)
         self.assertEqual(master_config["machineTypeUri"], "n1-standard-4")
-        self.assertEqual(master_config["diskConfig"]["bootDiskType"],
-                         "pd-standard")
+        self.assertEqual(
+            master_config["diskConfig"]["bootDiskType"], "pd-standard"
+        )
         self.assertEqual(master_config["diskConfig"]["bootDiskSizeGb"], 1024)
         worker_config = cluster_config["workerConfig"]
         self.assertEqual(worker_config["numInstances"], 2)
         self.assertEqual(worker_config["machineTypeUri"], "n1-standard-4")
-        self.assertEqual(worker_config["diskConfig"]["bootDiskType"],
-                         "pd-standard")
+        self.assertEqual(
+            worker_config["diskConfig"]["bootDiskType"], "pd-standard"
+        )
         self.assertEqual(worker_config["diskConfig"]["bootDiskSizeGb"], 1024)
         self.assertListEqual(
             list(ephemeral_cluster.impersonation_chain),
@@ -757,7 +786,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                     "path": "dataproc_config.yml"
                                 }
                             }
-                        }
+                        },
                     }
                 },
                 {
@@ -768,7 +797,9 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                         "main_file_path": "gs://example-bucket/notebookWithArchivesCheck.ipynb",
                         "staging_bucket": "example-bucket",
                         "outputUriPrefix": "gs://custom-bucket/notebooks/outputs/",
-                        "archive_uris": ["gs://example-bucket/custom_venv.tar.gz"],
+                        "archive_uris": [
+                            "gs://example-bucket/custom_venv.tar.gz"
+                        ],
                         "engine": {
                             "dataproc_serverless": {
                                 "location": "us-central1",
@@ -778,7 +809,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                             "executionConfig": {
                                                 "serviceAccount": "service-account@example-project.iam.gserviceaccount.com",
                                                 "networkUri": "projects/example-project/global/networks/default",
-                                                "subnetworkUri": "projects/example-project/regions/us-central1/subnetworks/default"
+                                                "subnetworkUri": "projects/example-project/regions/us-central1/subnetworks/default",
                                             }
                                         },
                                         "runtime_config": {
@@ -786,16 +817,18 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                             "properties": {
                                                 "spark.app.name": "run-notebook-on-dataproc-serverless",
                                                 "spark.executor.instances": "2",
-                                                "spark.driver.cores": "4"
-                                            }
-                                        }
+                                                "spark.driver.cores": "4",
+                                            },
+                                        },
                                     }
                                 },
-                                "impersonation_chain": ["test-sa@example-project.iam.gserviceaccount.com"]
+                                "impersonation_chain": [
+                                    "test-sa@example-project.iam.gserviceaccount.com"
+                                ],
                             }
-                        }
+                        },
                     }
-                }
+                },
             ]
         )
 
@@ -805,10 +838,13 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         action = pipeline.actions[1]
         self.assertTrue(action.HasField("notebook"))
         notebook_action = action.notebook
-        self.assertEqual(notebook_action.name,
-                         "run-notebook-on-dataproc-serverless")
-        self.assertListEqual(list(notebook_action.depends_on),
-                             ["run_dataproc_ephemeral_notebook"])
+        self.assertEqual(
+            notebook_action.name, "run-notebook-on-dataproc-serverless"
+        )
+        self.assertListEqual(
+            list(notebook_action.depends_on),
+            ["run_dataproc_ephemeral_notebook"],
+        )
         self.assertEqual(notebook_action.execution_timeout, "45m")
         self.assertEqual(
             notebook_action.main_file_path,
@@ -819,8 +855,10 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
             notebook_action.output_uri_prefix,
             "gs://custom-bucket/notebooks/outputs/",
         )
-        self.assertListEqual(list(notebook_action.archive_uris),
-                             ["gs://example-bucket/custom_venv.tar.gz"])
+        self.assertListEqual(
+            list(notebook_action.archive_uris),
+            ["gs://example-bucket/custom_venv.tar.gz"],
+        )
         self.assertTrue(notebook_action.engine.HasField("dataproc_serverless"))
         serverless = notebook_action.engine.dataproc_serverless
         self.assertEqual(serverless.location, "us-central1")
@@ -832,11 +870,15 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
             execution_config["serviceAccount"],
             "service-account@example-project.iam.gserviceaccount.com",
         )
-        self.assertEqual(execution_config["networkUri"],
-                         "projects/example-project/global/networks/default")
+        self.assertEqual(
+            execution_config["networkUri"],
+            "projects/example-project/global/networks/default",
+        )
         self.assertEqual(
             execution_config["subnetworkUri"],
-            ("projects/example-project/regions/us-central1/subnetworks/default"),
+            (
+                "projects/example-project/regions/us-central1/subnetworks/default"
+            ),
         )
         runtime_config = inline_profile.runtime_config
         self.assertEqual(runtime_config["version"], "2.3")
@@ -845,9 +887,11 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
             ("run-notebook-on-dataproc-serverless"),
         )
         self.assertEqual(
-            runtime_config["properties"]["spark.executor.instances"], "2")
-        self.assertEqual(runtime_config["properties"]["spark.driver.cores"],
-                         "4")
+            runtime_config["properties"]["spark.executor.instances"], "2"
+        )
+        self.assertEqual(
+            runtime_config["properties"]["spark.driver.cores"], "4"
+        )
         self.assertListEqual(
             list(serverless.impersonation_chain),
             ["test-sa@example-project.iam.gserviceaccount.com"],
@@ -865,10 +909,12 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                             "dataproc_on_gce": {
                                 "existing_cluster": {
                                     "cluster_name": "test-cluster",
-                                    "impersonation_chain": ["test-sa@example-project.iam.gserviceaccount.com"]
+                                    "impersonation_chain": [
+                                        "test-sa@example-project.iam.gserviceaccount.com"
+                                    ],
                                 }
                             }
-                        }
+                        },
                     }
                 }
             ]
@@ -880,8 +926,9 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         action = pipeline.actions[0]
         self.assertTrue(action.HasField("notebook"))
         notebook_action = action.notebook
-        self.assertEqual(notebook_action.name,
-                         "run-notebook-on-existing-cluster")
+        self.assertEqual(
+            notebook_action.name, "run-notebook-on-existing-cluster"
+        )
         self.assertEqual(
             notebook_action.main_file_path,
             "gs://example-bucket/data/trivialNotebook.ipynb",
@@ -910,9 +957,11 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                 "resource_profile": {
                                     "path": "dataproc_config.yml"
                                 },
-                                "impersonation_chain": ["test-sa@example-project.iam.gserviceaccount.com"]
+                                "impersonation_chain": [
+                                    "test-sa@example-project.iam.gserviceaccount.com"
+                                ],
                             }
-                        }
+                        },
                     }
                 }
             ]
@@ -928,14 +977,17 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
             pyspark_action.name,
             "run-pyspark-on-dataproc-serverless-gcs",
         )
-        self.assertEqual(pyspark_action.main_file_path,
-                         "gs://example-bucket/data/my_spark_job.py")
+        self.assertEqual(
+            pyspark_action.main_file_path,
+            "gs://example-bucket/data/my_spark_job.py",
+        )
         self.assertTrue(pyspark_action.engine.HasField("dataproc_serverless"))
         serverless = pyspark_action.engine.dataproc_serverless
         self.assertEqual(serverless.location, "us-central1")
         self.assertTrue(serverless.resource_profile.HasField("path"))
-        self.assertEqual(serverless.resource_profile.path,
-                         "dataproc_config.yml")
+        self.assertEqual(
+            serverless.resource_profile.path, "dataproc_config.yml"
+        )
         self.assertListEqual(
             list(serverless.impersonation_chain),
             ["test-sa@example-project.iam.gserviceaccount.com"],
@@ -959,14 +1011,14 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                                 "serviceAccount": "service-account@example-project.iam.gserviceaccount.com"
                                             }
                                         },
-                                        "runtime_config": {
-                                            "version": "2.3"
-                                        }
+                                        "runtime_config": {"version": "2.3"},
                                     }
                                 },
-                                "impersonation_chain": ["test-sa@example-project.iam.gserviceaccount.com"]
+                                "impersonation_chain": [
+                                    "test-sa@example-project.iam.gserviceaccount.com"
+                                ],
                             }
-                        }
+                        },
                     }
                 }
             ]
@@ -982,16 +1034,19 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
             pyspark_action.name,
             "run-pyspark-on-dataproc-serverless-inline",
         )
-        self.assertEqual(pyspark_action.main_file_path,
-                         "gs://example-bucket/data/my_spark_job.py")
+        self.assertEqual(
+            pyspark_action.main_file_path,
+            "gs://example-bucket/data/my_spark_job.py",
+        )
         self.assertTrue(pyspark_action.engine.HasField("dataproc_serverless"))
         serverless = pyspark_action.engine.dataproc_serverless
         self.assertEqual(serverless.location, "us-central1")
         self.assertTrue(serverless.resource_profile.HasField("inline"))
         inline_profile = serverless.resource_profile.inline
         self.assertEqual(
-            inline_profile.environment_config["executionConfig"]
-            ["serviceAccount"],
+            inline_profile.environment_config["executionConfig"][
+                "serviceAccount"
+            ],
             "service-account@example-project.iam.gserviceaccount.com",
         )
         self.assertEqual(inline_profile.runtime_config["version"], "2.3")
@@ -1014,13 +1069,15 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                     "path": "dataproc_config.yml"
                                 }
                             }
-                        }
+                        },
                     }
                 },
                 {
                     "pyspark": {
                         "name": "run_dataproc_ephemeral_pyspark",
-                        "depends_on": ["run-pyspark-on-dataproc-serverless-inline"],
+                        "depends_on": [
+                            "run-pyspark-on-dataproc-serverless-inline"
+                        ],
                         "main_file_path": "gs://example-bucket/data/my_spark_job.py",
                         "staging_bucket": "example-bucket",
                         "archive_uris": ["gs://example-bucket/lib.zip"],
@@ -1040,15 +1097,15 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                             }
                                         }
                                     },
-                                    "impersonation_chain": ["test-sa@example-project.iam.gserviceaccount.com"],
-                                    "properties": {
-                                        "foo": "bar"
-                                    }
+                                    "impersonation_chain": [
+                                        "test-sa@example-project.iam.gserviceaccount.com"
+                                    ],
+                                    "properties": {"foo": "bar"},
                                 }
                             }
-                        }
+                        },
                     }
-                }
+                },
             ]
         )
 
@@ -1063,11 +1120,14 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
             list(pyspark_action.depends_on),
             ["run-pyspark-on-dataproc-serverless-inline"],
         )
-        self.assertEqual(pyspark_action.main_file_path,
-                         "gs://example-bucket/data/my_spark_job.py")
+        self.assertEqual(
+            pyspark_action.main_file_path,
+            "gs://example-bucket/data/my_spark_job.py",
+        )
         self.assertEqual(pyspark_action.staging_bucket, "example-bucket")
-        self.assertListEqual(list(pyspark_action.archive_uris),
-                             ["gs://example-bucket/lib.zip"])
+        self.assertListEqual(
+            list(pyspark_action.archive_uris), ["gs://example-bucket/lib.zip"]
+        )
         self.assertEqual(pyspark_action.execution_timeout, "1h")
         self.assertTrue(pyspark_action.engine.HasField("dataproc_on_gce"))
         dataproc_on_gce = pyspark_action.engine.dataproc_on_gce
@@ -1075,12 +1135,16 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         ephemeral_cluster = dataproc_on_gce.ephemeral_cluster
         self.assertEqual(ephemeral_cluster.location, "us-central1")
         self.assertEqual(ephemeral_cluster.project_id, "example-project")
-        self.assertEqual(ephemeral_cluster.cluster_name,
-                         "ephemeral-cluster-test")
+        self.assertEqual(
+            ephemeral_cluster.cluster_name, "ephemeral-cluster-test"
+        )
         self.assertTrue(ephemeral_cluster.resource_profile.HasField("inline"))
         self.assertEqual(
-            ephemeral_cluster.resource_profile.inline.
-            cluster_config["masterConfig"]["numInstances"], 1)
+            ephemeral_cluster.resource_profile.inline.cluster_config[
+                "masterConfig"
+            ]["numInstances"],
+            1,
+        )
         self.assertListEqual(
             list(ephemeral_cluster.impersonation_chain),
             ["test-sa@example-project.iam.gserviceaccount.com"],
@@ -1099,13 +1163,13 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                             "dataproc_on_gce": {
                                 "existing_cluster": {
                                     "cluster_name": "test-cluster",
-                                    "impersonation_chain": ["test-sa@example-project.iam.gserviceaccount.com"],
-                                    "properties": {
-                                        "propA": "valA"
-                                    }
+                                    "impersonation_chain": [
+                                        "test-sa@example-project.iam.gserviceaccount.com"
+                                    ],
+                                    "properties": {"propA": "valA"},
                                 }
                             }
-                        }
+                        },
                     }
                 }
             ]
@@ -1121,8 +1185,10 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
             pyspark_action.name,
             "run-pyspark-on-existing-cluster",
         )
-        self.assertEqual(pyspark_action.main_file_path,
-                         "gs://example-bucket/data/my_spark_job.py")
+        self.assertEqual(
+            pyspark_action.main_file_path,
+            "gs://example-bucket/data/my_spark_job.py",
+        )
         self.assertTrue(pyspark_action.engine.HasField("dataproc_on_gce"))
         dataproc_on_gce = pyspark_action.engine.dataproc_on_gce
         self.assertTrue(dataproc_on_gce.HasField("existing_cluster"))
@@ -1147,9 +1213,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                         "op_kwargs": {
                             "apiEndpoint": "https://api.my-vendor.com/v1/status"
                         },
-                        "engine": {
-                            "local": {}
-                        }
+                        "engine": {"local": {}},
                     }
                 }
             ]
@@ -1163,8 +1227,9 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         python_action = action.python
         self.assertEqual(python_action.name, "python_first_script_run")
         self.assertEqual(python_action.execution_timeout, "10m")
-        self.assertEqual(python_action.main_file_path,
-                         "scripts/test_script_1.py")
+        self.assertEqual(
+            python_action.main_file_path, "scripts/test_script_1.py"
+        )
         self.assertEqual(python_action.python_callable, "main")
         self.assertEqual(
             python_action.op_kwargs["apiEndpoint"],
@@ -1185,11 +1250,9 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                             "requirements": {
                                 "path": "scripts/requirements.txt"
                             },
-                            "system_site_packages": True
+                            "system_site_packages": True,
                         },
-                        "engine": {
-                            "local": {}
-                        }
+                        "engine": {"local": {}},
                     }
                 }
             ]
@@ -1202,12 +1265,15 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertTrue(action.HasField("python"))
         python_action = action.python
         self.assertEqual(python_action.name, "venv_first_script_run")
-        self.assertEqual(python_action.main_file_path,
-                         "scripts/venv_test_script_1.py")
+        self.assertEqual(
+            python_action.main_file_path, "scripts/venv_test_script_1.py"
+        )
         self.assertEqual(python_action.python_callable, "main")
         self.assertTrue(python_action.HasField("environment"))
-        self.assertEqual(python_action.environment.requirements.path,
-                         "scripts/requirements.txt")
+        self.assertEqual(
+            python_action.environment.requirements.path,
+            "scripts/requirements.txt",
+        )
         self.assertTrue(python_action.environment.system_site_packages)
         self.assertTrue(python_action.engine.HasField("local"))
 
@@ -1220,7 +1286,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                         "name": "venv_first_script_run",
                         "main_file_path": "scripts/venv_test_script_1.py",
                         "python_callable": "main",
-                        "engine": {"local": {}}
+                        "engine": {"local": {}},
                     }
                 },
                 {
@@ -1231,17 +1297,13 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                         "python_callable": "main",
                         "environment": {
                             "requirements": {
-                                "inline": {
-                                    "list": ["pandas>=2.0.0"]
-                                }
+                                "inline": {"list": ["pandas>=2.0.0"]}
                             },
-                            "system_site_packages": True
+                            "system_site_packages": True,
                         },
-                        "engine": {
-                            "local": {}
-                        }
+                        "engine": {"local": {}},
                     }
-                }
+                },
             ]
         )
 
@@ -1252,15 +1314,18 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertTrue(action.HasField("python"))
         python_action = action.python
         self.assertEqual(python_action.name, "venv_second_script_run")
-        self.assertListEqual(list(python_action.depends_on),
-                             ["venv_first_script_run"])
-        self.assertEqual(python_action.main_file_path,
-                         "scripts/venv_test_script_1.py")
+        self.assertListEqual(
+            list(python_action.depends_on), ["venv_first_script_run"]
+        )
+        self.assertEqual(
+            python_action.main_file_path, "scripts/venv_test_script_1.py"
+        )
         self.assertEqual(python_action.python_callable, "main")
         self.assertTrue(python_action.HasField("environment"))
         self.assertListEqual(
             list(python_action.environment.requirements.inline.list),
-            ["pandas>=2.0.0"])
+            ["pandas>=2.0.0"],
+        )
         self.assertTrue(python_action.environment.system_site_packages)
         self.assertTrue(python_action.engine.HasField("local"))
 
@@ -1271,20 +1336,16 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                 {
                     "sql": {
                         "name": "run_sql_dataproc_serverless",
-                        "query": {
-                            "inline": "SELECT 1"
-                        },
+                        "query": {"inline": "SELECT 1"},
                         "engine": {
                             "dataproc_serverless": {
                                 "resource_profile": {
                                     "inline": {
-                                        "runtime_config": {
-                                            "version": "2.3"
-                                        }
+                                        "runtime_config": {"version": "2.3"}
                                     }
                                 }
                             }
-                        }
+                        },
                     }
                 }
             ]
@@ -1303,8 +1364,8 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         serverless = sql_action.engine.dataproc_serverless
         self.assertTrue(serverless.resource_profile.HasField("inline"))
         self.assertEqual(
-            serverless.resource_profile.inline.runtime_config["version"],
-            "2.3")
+            serverless.resource_profile.inline.runtime_config["version"], "2.3"
+        )
 
     def test_build_action_dataform_airflow_worker(self):
         """Tests Dataform Airflow Worker action."""
@@ -1319,7 +1380,7 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                     "project_directory_path": "/home/airflow/gcs/dags/dataform"
                                 }
                             }
-                        }
+                        },
                     }
                 }
             ]
@@ -1356,10 +1417,10 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                     "cluster_name": "ephemeral-gcs-test",
                                     "resource_profile": {
                                         "path": "gs://example-bucket/cluster-config.yaml"
-                                    }
+                                    },
                                 }
                             }
-                        }
+                        },
                     }
                 }
             ]
@@ -1372,8 +1433,9 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
         self.assertTrue(action.HasField("pyspark"))
         pyspark_action = action.pyspark
         self.assertEqual(pyspark_action.name, "run_ephemeral_with_gcs_config")
-        self.assertEqual(pyspark_action.main_file_path,
-                         "gs://example-bucket/job.py")
+        self.assertEqual(
+            pyspark_action.main_file_path, "gs://example-bucket/job.py"
+        )
         self.assertTrue(pyspark_action.engine.HasField("dataproc_on_gce"))
         dataproc_on_gce = pyspark_action.engine.dataproc_on_gce
         self.assertTrue(dataproc_on_gce.HasField("ephemeral_cluster"))
@@ -1400,14 +1462,12 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
                                 "location": "us-central1",
                                 "resource_profile": {
                                     "path": "dataproc_config.yml"
-                                }
+                                },
                             }
                         },
                         "environment": {
-                            "requirements": {
-                                "path": "scripts/requirements.txt"
-                            }
-                        }
+                            "requirements": {"path": "scripts/requirements.txt"}
+                        },
                     }
                 }
             ]
@@ -1422,8 +1482,10 @@ class TestOrchestrationPipelineBuilder(unittest.TestCase):
 
         self.assertTrue(pyspark_action.HasField("environment"))
         self.assertTrue(pyspark_action.environment.HasField("requirements"))
-        self.assertEqual(pyspark_action.environment.requirements.path,
-                         "scripts/requirements.txt")
+        self.assertEqual(
+            pyspark_action.environment.requirements.path,
+            "scripts/requirements.txt",
+        )
 
     def test_build_with_invalid_data_fails(self):
         """Tests that building with invalid data raises a ValueError."""
@@ -1446,12 +1508,13 @@ actions:
         pipeline_def = yaml.safe_load(invalid_pipeline_yaml_content)
 
         with self.assertRaisesRegex(
-                ValueError,
-            ("Error for field 'pipeline_id': field is required and cannot be "
-             "an empty string."),
+            ValueError,
+            (
+                "Error for field 'pipeline_id': field is required and cannot be "
+                "an empty string."
+            ),
         ):
             OrchestrationPipelineBuilder.build(pipeline_def)
-
 
     def test_build_ai_action_vertex_upload_model(self):
         """Tests building a pipeline with an AI Vertex AI upload model action."""
@@ -1691,7 +1754,9 @@ def test_build_extracts_root_and_action_dynamic_bindings():
     with pytest.warns(UserWarning, match=r'outputs\["extract-batch"\]'):
         pipeline = OrchestrationPipelineBuilder.build(pipeline_def)
 
-    assert pipeline_def["defaults"]["project_id"] == "${ parameters.env_project }"
+    assert (
+        pipeline_def["defaults"]["project_id"] == "${ parameters.env_project }"
+    )
     assert dict(pipeline.dynamic_bindings) == {
         "defaults.project_id": "parameters.env_project",
         "notifications.on_pipeline_failure.email": "parameters.alert_emails",
@@ -1721,92 +1786,315 @@ def test_build_extracts_root_and_action_dynamic_bindings():
     ("overrides", "error_pattern"),
     [
         (
-            {"actions": [{"pyspark": {"name": "s", "main_file_path": "gs://b/j.py", "engine": {"dataproc_serverless": {}}, "staging_bucket": "gs://${parameters.bucket}/tmp"}}]},
+            {
+                "actions": [
+                    {
+                        "pyspark": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "engine": {"dataproc_serverless": {}},
+                            "staging_bucket": "gs://${parameters.bucket}/tmp",
+                        }
+                    }
+                ]
+            },
             r"Error for field 'actions\[0\]\.pyspark\.staging_bucket': Mid-string interpolation is not supported",
         ),
         (
-            {"actions": [{"pyspark": {"name": "s", "main_file_path": "gs://b/j.py", "engine": {"dataproc_serverless": {"impersonation_chain": ["${ parameters.bucket }"]}}}}]},
+            {
+                "actions": [
+                    {
+                        "pyspark": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "engine": {
+                                "dataproc_serverless": {
+                                    "impersonation_chain": [
+                                        "${ parameters.bucket }"
+                                    ]
+                                }
+                            },
+                        }
+                    }
+                ]
+            },
             r"Error for field 'actions\[0\]\.pyspark\.engine\.dataproc_serverless\.impersonation_chain': individual list elements cannot be parameterized",
         ),
         (
-            {"actions": [{"pyspark": {"name": "s", "main_file_path": "gs://b/j.py", "engine": {"dataproc_serverless": {}}, "depends_on": ["${ parameters.bucket }"]}}]},
+            {
+                "actions": [
+                    {
+                        "pyspark": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "engine": {"dataproc_serverless": {}},
+                            "depends_on": ["${ parameters.bucket }"],
+                        }
+                    }
+                ]
+            },
             r"Error for field 'actions\[0\]\.pyspark\.depends_on': field is not parameterizable",
         ),
         (
-            {"triggers": ["${ parameters.bucket }"], "actions": [{"pyspark": {"name": "s", "main_file_path": "gs://b/j.py", "engine": {"dataproc_serverless": {}}}}]},
+            {
+                "triggers": ["${ parameters.bucket }"],
+                "actions": [
+                    {
+                        "pyspark": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "engine": {"dataproc_serverless": {}},
+                        }
+                    }
+                ],
+            },
             r"Error for field 'triggers': field is not parameterizable",
         ),
         (
-            {"parameters": {"bucket": {"type": "string", "default": "${ parameters.other }"}}, "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "engine": {"local": {}}}}]},
+            {
+                "parameters": {
+                    "bucket": {
+                        "type": "string",
+                        "default": "${ parameters.other }",
+                    }
+                },
+                "actions": [
+                    {
+                        "python": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "python_callable": "run",
+                            "engine": {"local": {}},
+                        }
+                    }
+                ],
+            },
             "parameter definitions cannot contain dynamic",
         ),
         (
-            {"actions": [{"ai": {"name": "v", "agent_platform": {"create_and_run_custom_job": {"custom_job": {"jobSpec": {"workerPoolSpecs": [{"containerSpec": {"args": ["--a", "${ parameters.bucket }"]}}]}}}}}}]},
+            {
+                "actions": [
+                    {
+                        "ai": {
+                            "name": "v",
+                            "agent_platform": {
+                                "create_and_run_custom_job": {
+                                    "custom_job": {
+                                        "jobSpec": {
+                                            "workerPoolSpecs": [
+                                                {
+                                                    "containerSpec": {
+                                                        "args": [
+                                                            "--a",
+                                                            "${ parameters.bucket }",
+                                                        ]
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            },
+                        }
+                    }
+                ]
+            },
             r"Error for field 'actions\[0\]\.ai\..*\.args': individual list elements cannot be parameterized",
         ),
         (
             {
                 "parameters": {"retries": {"type": "number", "default": 2}},
-                "defaults": {"project_id": "p", "location": "us-central1", "retry_policy": {"max_retries": "${ parameters.retries }"}},
-                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "engine": {"local": {}}}}],
+                "defaults": {
+                    "project_id": "p",
+                    "location": "us-central1",
+                    "retry_policy": {"max_retries": "${ parameters.retries }"},
+                },
+                "actions": [
+                    {
+                        "python": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "python_callable": "run",
+                            "engine": {"local": {}},
+                        }
+                    }
+                ],
             },
             r"Error for field 'defaults\.retry_policy\.max_retries': field is not parameterizable",
         ),
         (
             {
                 "parameters": {"retries": {"type": "number", "default": 2}},
-                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "retry_policy": {"max_retries": "${ parameters.retries }"}, "engine": {"local": {}}}}],
+                "actions": [
+                    {
+                        "python": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "python_callable": "run",
+                            "retry_policy": {
+                                "max_retries": "${ parameters.retries }"
+                            },
+                            "engine": {"local": {}},
+                        }
+                    }
+                ],
             },
             r"Error for field 'actions\[0\]\.python\.retry_policy\.max_retries': field is not parameterizable",
         ),
         (
             {
                 "parameters": {"retries": {"type": "number", "default": 2}},
-                "defaults": {"project_id": "p", "location": "us-central1", "execution_config": {"retries": "${ parameters.retries }"}},
-                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "engine": {"local": {}}}}],
+                "defaults": {
+                    "project_id": "p",
+                    "location": "us-central1",
+                    "execution_config": {"retries": "${ parameters.retries }"},
+                },
+                "actions": [
+                    {
+                        "python": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "python_callable": "run",
+                            "engine": {"local": {}},
+                        }
+                    }
+                ],
             },
             r"Error for field 'defaults\.execution_config\.retries': field is not parameterizable",
         ),
         (
             {
                 "parameters": {"delay": {"type": "string", "default": "30s"}},
-                "defaults": {"project_id": "p", "location": "us-central1", "retry_policy": {"max_retries": 2, "fixed_delay": {"retry_delay": "${ parameters.delay }"}}},
-                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "engine": {"local": {}}}}],
+                "defaults": {
+                    "project_id": "p",
+                    "location": "us-central1",
+                    "retry_policy": {
+                        "max_retries": 2,
+                        "fixed_delay": {"retry_delay": "${ parameters.delay }"},
+                    },
+                },
+                "actions": [
+                    {
+                        "python": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "python_callable": "run",
+                            "engine": {"local": {}},
+                        }
+                    }
+                ],
             },
             r"Error for field 'defaults\.retry_policy\.fixed_delay\.retry_delay': field is not parameterizable",
         ),
         (
             {
                 "parameters": {"delay": {"type": "string", "default": "10s"}},
-                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "retry_policy": {"max_retries": 2, "exponential_backoff": {"initial_delay": "${ parameters.delay }"}}, "engine": {"local": {}}}}],
+                "actions": [
+                    {
+                        "python": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "python_callable": "run",
+                            "retry_policy": {
+                                "max_retries": 2,
+                                "exponential_backoff": {
+                                    "initial_delay": "${ parameters.delay }"
+                                },
+                            },
+                            "engine": {"local": {}},
+                        }
+                    }
+                ],
             },
             r"Error for field 'actions\[0\]\.python\.retry_policy\.exponential_backoff\.initial_delay': field is not parameterizable",
         ),
         (
             {
                 "parameters": {"delay": {"type": "string", "default": "5m"}},
-                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "retry_policy": {"max_retries": 2, "exponential_backoff": {"initial_delay": "10s", "max_delay": "${ parameters.delay }"}}, "engine": {"local": {}}}}],
+                "actions": [
+                    {
+                        "python": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "python_callable": "run",
+                            "retry_policy": {
+                                "max_retries": 2,
+                                "exponential_backoff": {
+                                    "initial_delay": "10s",
+                                    "max_delay": "${ parameters.delay }",
+                                },
+                            },
+                            "engine": {"local": {}},
+                        }
+                    }
+                ],
             },
             r"Error for field 'actions\[0\]\.python\.retry_policy\.exponential_backoff\.max_delay': field is not parameterizable",
         ),
         (
             {
                 "parameters": {"mult": {"type": "number", "default": 2}},
-                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "retry_policy": {"max_retries": 2, "exponential_backoff": {"initial_delay": "10s", "multiplier": "${ parameters.mult }"}}, "engine": {"local": {}}}}],
+                "actions": [
+                    {
+                        "python": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "python_callable": "run",
+                            "retry_policy": {
+                                "max_retries": 2,
+                                "exponential_backoff": {
+                                    "initial_delay": "10s",
+                                    "multiplier": "${ parameters.mult }",
+                                },
+                            },
+                            "engine": {"local": {}},
+                        }
+                    }
+                ],
             },
             r"Error for field 'actions\[0\]\.python\.retry_policy\.exponential_backoff\.multiplier': field is not parameterizable",
         ),
         (
             {
                 "parameters": {"jitter": {"type": "boolean", "default": True}},
-                "actions": [{"python": {"name": "s", "main_file_path": "gs://b/j.py", "python_callable": "run", "retry_policy": {"max_retries": 2, "exponential_backoff": {"initial_delay": "10s", "randomize_jitter": "${ parameters.jitter }"}}, "engine": {"local": {}}}}],
+                "actions": [
+                    {
+                        "python": {
+                            "name": "s",
+                            "main_file_path": "gs://b/j.py",
+                            "python_callable": "run",
+                            "retry_policy": {
+                                "max_retries": 2,
+                                "exponential_backoff": {
+                                    "initial_delay": "10s",
+                                    "randomize_jitter": "${ parameters.jitter }",
+                                },
+                            },
+                            "engine": {"local": {}},
+                        }
+                    }
+                ],
             },
             r"Error for field 'actions\[0\]\.python\.retry_policy\.exponential_backoff\.randomize_jitter': field is not parameterizable",
         ),
         (
             {
                 "parameters": {"tags": {"type": "array", "default": ["daily"]}},
-                "actions": [{"pipeline": {"name": "d", "framework": {"dbt": {"airflow_worker": {"project_directory_path": "dbt", "tags": "${ parameters.tags }"}}}}}],
+                "actions": [
+                    {
+                        "pipeline": {
+                            "name": "d",
+                            "framework": {
+                                "dbt": {
+                                    "airflow_worker": {
+                                        "project_directory_path": "dbt",
+                                        "tags": "${ parameters.tags }",
+                                    }
+                                }
+                            },
+                        }
+                    }
+                ],
             },
             r"Error for field 'actions\[0\]\.pipeline\.framework\.dbt\.airflow_worker\.tags': field is not parameterizable",
         ),
@@ -1814,7 +2102,10 @@ def test_build_extracts_root_and_action_dynamic_bindings():
 )
 def test_build_rejects_invalid_preprocessing_cases(overrides, error_pattern):
     pipeline_def = _make_pipeline(
-        **{"parameters": {"bucket": {"type": "string", "default": "b"}}, **overrides}
+        **{
+            "parameters": {"bucket": {"type": "string", "default": "b"}},
+            **overrides,
+        }
     )
 
     with pytest.raises(ValueError, match=error_pattern):
@@ -1827,7 +2118,9 @@ def test_build_preserves_non_cel_external_variables_and_struct_list_dicts():
         "jobSpec": {
             "workerPoolSpecs": [
                 {
-                    "machineSpec": {"machineType": "${ parameters.machine_type }"},
+                    "machineSpec": {
+                        "machineType": "${ parameters.machine_type }"
+                    },
                     "containerSpec": {
                         "imageUri": "us-docker.pkg.dev/img:latest",
                         "env": [
@@ -1843,18 +2136,31 @@ def test_build_preserves_non_cel_external_variables_and_struct_list_dicts():
     pipeline_def = _make_pipeline(
         description="Uses ${AIP_MODEL_DIR} and ${HOME}",
         parameters={
-            "machine_type": {"type": "string", "default": "n1-standard-4", "description": "Overrides ${MACHINE_TYPE}"},
+            "machine_type": {
+                "type": "string",
+                "default": "n1-standard-4",
+                "description": "Overrides ${MACHINE_TYPE}",
+            },
             "train_args": {"type": "array", "default": ["--epochs", "5"]},
         },
         actions=[
-            {"ai": {"name": "train_vertex", "agent_platform": {"create_and_run_custom_job": {"custom_job": custom_job}}}},
+            {
+                "ai": {
+                    "name": "train_vertex",
+                    "agent_platform": {
+                        "create_and_run_custom_job": {"custom_job": custom_job}
+                    },
+                }
+            },
             {
                 "airflow_task": {
                     "name": "run_bash",
                     "operator_class": "airflow.operators.bash.BashOperator",
                     "params": {
                         "bash_command": "echo ${HOME:-/tmp} && echo ${USER}",
-                        "env": {"SPARK_LOG": "${spark.yarn.app.container.log.dir}"},
+                        "env": {
+                            "SPARK_LOG": "${spark.yarn.app.container.log.dir}"
+                        },
                     },
                 }
             },
@@ -1869,14 +2175,22 @@ def test_build_preserves_non_cel_external_variables_and_struct_list_dicts():
         f"{prefix}.machineSpec.machineType": "parameters.machine_type",
         f"{prefix}.containerSpec.args": "parameters.train_args",
     }
-    pool0 = ai_action.agent_platform.create_and_run_custom_job.custom_job["jobSpec"]["workerPoolSpecs"][0]
+    pool0 = ai_action.agent_platform.create_and_run_custom_job.custom_job[
+        "jobSpec"
+    ]["workerPoolSpecs"][0]
     assert pool0["containerSpec"]["env"][0]["value"] == "${AIP_MODEL_DIR}"
     assert pool0["containerSpec"]["env"][1]["value"] == "${HOME}/out"
 
     bash_action = pipeline.actions[1].airflow_task
     assert dict(bash_action.dynamic_bindings) == {}
-    assert bash_action.params["bash_command"] == "echo ${HOME:-/tmp} && echo ${USER}"
-    assert bash_action.params["env"]["SPARK_LOG"] == "${spark.yarn.app.container.log.dir}"
+    assert (
+        bash_action.params["bash_command"]
+        == "echo ${HOME:-/tmp} && echo ${USER}"
+    )
+    assert (
+        bash_action.params["env"]["SPARK_LOG"]
+        == "${spark.yarn.app.container.log.dir}"
+    )
 
 
 def test_build_preserves_explicit_exponential_backoff_default_field_presence():
