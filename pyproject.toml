@@ -93,13 +93,15 @@ exclude = '.*_pb2\.py'
 [tool.ruff]
 # Set the line length to match Black
 line-length = 80
-exclude = [
-    "tests/",
+extend-exclude = [
     "*_pb2.py",
     "*.ipynb",
 ]
 
 [tool.ruff.lint]
+exclude = [
+    "tests/**",
+]
 # Enable Pyflakes (F), pycodestyle (E, W), isort (I), pyupgrade (UP), bugbear (B), and pydocstyle (D)
 select = ["E", "F", "W", "I", "B", "UP", "D"]
 ignore = [
